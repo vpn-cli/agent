@@ -1,0 +1,109 @@
+"""Command-line interface for miniagent."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+from typing import Sequence
+
+from rich.console import Console
+
+from miniagent.config import PROVIDERS, Config, ConfigError, load_config, redact
+from miniagent.llm import LLMClient, LLMError
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser for miniagent."""
+    parser = argparse.ArgumentParser(
+        prog="miniagent",
+        description="A small command-line AI coding agent.",
+    )
+    parser.add_argument("--repo", required=True, help="Path to the target local git repository.")
+    parser.add_argument("--task", help="Natural-language coding task (required unless --ping).")
+    parser.add_argument(
+        "--provider",
+        choices=sorted(PROVIDERS),
+        help="LLM provider to use (overrides MINIAGENT_PROVIDER).",
+    )
+    parser.add_argument("--model", help="Model ID to use (overrides MINIAGENT_MODEL).")
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=None,
+        help="Maximum tool-calling steps (defaults to config max_tool_calls).",
+    )
+    parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="Enable interactive confirmation mode (used in later phases).",
+    )
+    parser.add_argument(
+        "--ping",
+        action="store_true",
+        help="Send a single ping prompt to verify provider connectivity.",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint for miniagent."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    console = Console()
+
+    repo_path = Path(args.repo)
+    if not repo_path.exists() or not repo_path.is_dir():
+        console.print(
+            f"[red]Error:[/red] --repo path does not exist or is not a directory: {args.repo}"
+        )
+        return 2
+
+    if not args.ping and not args.task:
+        parser.error("--task is required unless --ping is set.")
+
+    if args.ping:
+        try:
+            cfg = load_config(args.provider, args.model)
+            client = LLMClient(cfg)
+            response = client.chat(
+                [{"role": "user", "content": "Reply with the single word: pong"}]
+            )
+        except (ConfigError, LLMError) as exc:
+            console.print(f"[red]Error:[/red] {exc}")
+            return 1
+
+        reply = redact((response.text or "").strip(), cfg)
+        console.print(f"[bold]Provider:[/bold] {response.provider}")
+        console.print(f"[bold]Model:[/bold] {response.model}")
+        console.print(f"[bold]Reply:[/bold] {reply}")
+        return 0
+
+    try:
+        cfg = load_config(args.provider, args.model)
+        effective_provider = cfg.provider
+        effective_model = cfg.model
+        default_max_steps = cfg.max_tool_calls
+    except ConfigError:
+        effective_provider = (args.provider or os.getenv("MINIAGENT_PROVIDER") or "gemini").strip()
+        preset = PROVIDERS.get(effective_provider, {})
+        effective_model = (
+            args.model or os.getenv("MINIAGENT_MODEL") or preset.get("default_model", "")
+        ).strip()
+        default_max_steps = Config.max_tool_calls
+
+    max_steps = args.max_steps if args.max_steps is not None else default_max_steps
+
+    console.print(f"[bold]Repo:[/bold] {repo_path.resolve()}")
+    console.print(f"[bold]Task:[/bold] {args.task}")
+    console.print(f"[bold]Provider:[/bold] {effective_provider}")
+    console.print(f"[bold]Model:[/bold] {effective_model}")
+    console.print(f"[bold]Max steps:[/bold] {max_steps}")
+    console.print(f"[bold]Interactive:[/bold] {args.interactive}")
+    console.print("Agent loop not implemented yet (Phase 4)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
