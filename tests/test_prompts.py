@@ -26,6 +26,9 @@ def test_system_prompt_contains_core_rules() -> None:
         "protected files",
         "ask_user",
         "Do not claim tests pass",
+        "Do not re-run the tests before you have made a change",
+        "Do not re-read a file you have already read",
+        "Prefer running only the relevant test file",
     ):
         assert phrase in SYSTEM_PROMPT
 

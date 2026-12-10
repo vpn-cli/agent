@@ -16,7 +16,10 @@ Never edit protected files (the user's uncommitted work). Do not touch files unr
 If the task is ambiguous or information is missing, write the assumption in the plan's assumptions (or use ask_user when it's available). Do not guess silently.
 Some tests may already fail before your change. They are listed in the context. Do not try to fix unrelated pre-existing failures unless the task asks.
 Do not claim tests pass. The harness verifies independently.
-Be efficient: you have a limited number of tool calls."""
+Be efficient: you have a limited number of tool calls.
+The baseline test results are already in the context. Do not re-run the tests before you have made a change.
+Read only the files relevant to the task. Do not re-read a file you have already read unless it has changed since.
+Prefer running only the relevant test file (for example python -m pytest -q tests/test_x.py) while you work. The harness runs the full suite at the end."""
 
 
 def _read_instruction_snippets(preflight: Preflight, max_chars: int = MAX_INSTRUCTION_CHARS) -> str:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from miniagent.agent import Agent
+from miniagent.agent import Agent, _normalize_plan_path
 from miniagent.config import Config
 from miniagent.llm import LLMError
 from miniagent.logger import RunLogger
@@ -374,3 +374,17 @@ def test_llm_error_stops_with_llm_error_and_skips_verification(tmp_path: Path) -
     assert result.status == "llm_error"
     assert result.plan is not None
     assert result.verification is None
+
+
+def test_normalize_plan_path_preserves_leading_dot_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, cfg, preflight, _ = _setup_agent_env(tmp_path)
+    from miniagent.workspace import WorkspaceError
+
+    def _raise_ws_error(_path: str) -> Path:
+        raise WorkspaceError("simulated outside path")
+
+    monkeypatch.setattr(preflight.ws, "resolve", _raise_ws_error)
+
+    assert _normalize_plan_path(preflight, ".github/x.yml") == ".github/x.yml"
+    assert _normalize_plan_path(preflight, "./.github/x.yml") == ".github/x.yml"
+    assert _normalize_plan_path(preflight, r".\a\b.py") == "a/b.py"

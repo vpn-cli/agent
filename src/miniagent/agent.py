@@ -64,7 +64,7 @@ def _normalize_plan_path(preflight: Preflight, raw_path: str) -> str:
         resolved = preflight.ws.resolve(raw_path)
         return preflight.ws.rel(resolved)
     except WorkspaceError:
-        return raw_path.replace("\\", "/").lstrip("./")
+        return raw_path.replace("\\", "/").removeprefix("./")
 
 
 def _find_protected_in_plan(
@@ -230,9 +230,17 @@ class Agent:
                 self.logger.log_assistant_text(response.text)
 
             finished = False
-            for call in response.tool_calls:
+            for idx, call in enumerate(response.tool_calls):
                 if tool_calls_used >= max_steps:
                     status = "budget_exhausted"
+                    for skipped in response.tool_calls[idx:]:
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": skipped.id,
+                                "content": "Skipped: tool budget exhausted.",
+                            }
+                        )
                     break
 
                 tool_calls_used += 1
@@ -302,6 +310,14 @@ class Agent:
 
                 if finished:
                     status = "finished"
+                    for skipped in response.tool_calls[idx + 1 :]:
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": skipped.id,
+                                "content": "Skipped: finish was already called.",
+                            }
+                        )
                     break
 
             if finished or status is not None:

@@ -70,6 +70,69 @@ def make_tool_response(
     )
 
 
+def make_multi_tool_response(
+    calls: list[tuple[str, dict[str, Any] | str, str]],
+    *,
+    text: str | None = None,
+    provider: str = "gemini",
+    model: str = "gemini-3.8-flash",
+    usage: dict[str, int] | None = None,
+) -> LLMResponse:
+    """Create a scripted LLMResponse containing multiple tool calls in one message."""
+    tool_calls: list[ToolCall] = []
+    tc_dicts: list[dict[str, Any]] = []
+    for name, arguments, call_id in calls:
+        if isinstance(arguments, str):
+            raw_args = arguments
+            parsed_args: dict[str, Any] = {}
+            parse_error: str | None = None
+            try:
+                decoded = json.loads(raw_args)
+                if isinstance(decoded, dict):
+                    parsed_args = decoded
+                else:
+                    parse_error = f"Expected JSON object, got {type(decoded).__name__}"
+            except json.JSONDecodeError as exc:
+                parse_error = str(exc)
+        else:
+            parsed_args = dict(arguments)
+            raw_args = json.dumps(parsed_args)
+            parse_error = None
+
+        tool_calls.append(
+            ToolCall(
+                id=call_id,
+                name=name,
+                arguments=parsed_args,
+                raw_arguments=raw_args,
+                parse_error=parse_error,
+            )
+        )
+        tc_dicts.append(
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": raw_args},
+            }
+        )
+
+    assistant_message: dict[str, Any] = {
+        "role": "assistant",
+        "tool_calls": tc_dicts,
+    }
+    if text is not None:
+        assistant_message["content"] = text
+
+    return LLMResponse(
+        text=text,
+        tool_calls=tool_calls,
+        provider=provider,
+        model=model,
+        usage=usage or {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        assistant_message=assistant_message,
+    )
+
+
 def make_text_response(
     text: str,
     *,
