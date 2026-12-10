@@ -107,16 +107,16 @@ def test_non_ping_runs_agent_and_prints_summary(
     code = main(["--repo", str(repo), "--task", "check repo", "--max-steps", "5"])
     captured = capsys.readouterr()
 
-    assert code == 0
+    assert code == 3
     assert "working tree clean" in captured.out
     assert "Max steps: 5" in captured.out
-    assert "Status: finished" in captured.out
-    assert "Tool calls used: 2/5" in captured.out
+    assert "NO_CHANGE" in captured.out
     assert "Verification: no_new_failures" in captured.out
     assert (run_dir / "log.jsonl").is_file()
+    assert (run_dir / "summary.md").is_file()
 
 
-def test_non_ping_stalled_returns_exit_code_1(
+def test_non_ping_stalled_returns_exit_code_3(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -138,8 +138,110 @@ def test_non_ping_stalled_returns_exit_code_1(
     code = main(["--repo", str(repo), "--task", "stall"])
     captured = capsys.readouterr()
 
-    assert code == 1
-    assert "Status: stalled" in captured.out
+    assert code == 3
+    assert "NO_CHANGE" in captured.out
+
+
+def test_cli_verified_returns_0_and_failed_returns_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from scripts.make_sample_repo import make_sample_repo
+    from tests.fakes import FakeLLM, make_tool_response
+
+    monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    # VERIFIED -> exit 0
+    repo1 = tmp_path / "repo_ok"
+    make_sample_repo(repo1)
+    run_dir1 = tmp_path / "runs" / "ok"
+    monkeypatch.setattr("miniagent.cli.default_run_dir", lambda: run_dir1)
+    monkeypatch.setattr(
+        "miniagent.cli.LLMClient",
+        lambda _cfg: FakeLLM(
+            [
+                make_tool_response(
+                    "submit_plan",
+                    {
+                        "summary": "Fix divide",
+                        "files_to_change": ["mathutils/calc.py"],
+                        "steps": ["Edit divide"],
+                        "assumptions": [],
+                        "check_command": "python -m pytest -q",
+                    },
+                    call_id="c1",
+                ),
+                make_tool_response(
+                    "edit_file",
+                    {
+                        "path": "mathutils/calc.py",
+                        "old_text": "return a / b",
+                        "new_text": "if b == 0:\n        raise ValueError('zero')\n    return a / b",
+                    },
+                    call_id="c2",
+                ),
+                make_tool_response("finish", {"summary": "Fixed"}, call_id="c3"),
+            ]
+        ),
+    )
+    code_ok = main(["--repo", str(repo1), "--task", "fix divide"])
+    out_ok = capsys.readouterr().out
+    assert code_ok == 0
+    assert "VERIFIED" in out_ok
+
+    # FAILED -> exit 1 (max_repair_rounds=0 or 3 failed repairs; use Config max_repair_rounds=1 via monkeypatch or 3 finishes)
+    repo2 = tmp_path / "repo_fail"
+    make_sample_repo(repo2)
+    run_dir2 = tmp_path / "runs" / "fail"
+    monkeypatch.setattr("miniagent.cli.default_run_dir", lambda: run_dir2)
+    monkeypatch.setattr(
+        "miniagent.cli.LLMClient",
+        lambda _cfg: FakeLLM(
+            [
+                make_tool_response(
+                    "submit_plan",
+                    {
+                        "summary": "Break divide",
+                        "files_to_change": ["mathutils/calc.py"],
+                        "steps": ["Edit divide"],
+                        "assumptions": [],
+                        "check_command": "python -m pytest -q",
+                    },
+                    call_id="c1",
+                ),
+                make_tool_response(
+                    "edit_file",
+                    {
+                        "path": "mathutils/calc.py",
+                        "old_text": "return a / b",
+                        "new_text": "return a + b",
+                    },
+                    call_id="c2",
+                ),
+                make_tool_response("finish", {"summary": "f0"}, call_id="f0"),
+                make_tool_response("finish", {"summary": "f1"}, call_id="f1"),
+                make_tool_response("finish", {"summary": "f2"}, call_id="f2"),
+                make_tool_response("finish", {"summary": "f3"}, call_id="f3"),
+            ]
+        ),
+    )
+    code_fail = main(["--repo", str(repo2), "--task", "break divide"])
+    out_fail = capsys.readouterr().out
+    assert code_fail == 1
+    assert "FAILED" in out_fail
+
+
+def test_missing_api_key_in_non_ping_exits_with_code_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("MINIAGENT_PROVIDER", raising=False)
+    code = main(["--repo", str(tmp_path), "--task", "fix bug"])
+    assert code == 2
 
 
 def test_non_git_repo_exits_with_code_2(
@@ -243,7 +345,7 @@ def test_cli_non_ping_provider_groq_ignores_mismatched_env_model(
     code = main(["--repo", str(repo), "--task", "fix bug", "--provider", "groq"])
     captured = capsys.readouterr()
 
-    assert code == 0
+    assert code == 3
     assert "groq" in captured.out
     assert DEFAULT_GROQ_MODEL in captured.out
     assert "gemini-3.8-flash" not in captured.out
