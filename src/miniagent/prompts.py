@@ -109,7 +109,7 @@ def build_context_message(task: str, preflight: Preflight, interactive: bool) ->
             f"- {mode_note}\n"
             f"- Baseline summary: {baseline_summary}"
         ),
-        f"Baseline Failing Tests:\n{failing_block}",
+        f"Pre-existing failures (OUT OF SCOPE unless the task explicitly asks for them):\n{failing_block}",
         f"Protected Files (do NOT edit):\n{protected_block}",
         f"Top-Level Tree (depth 2):\n{tree_text}",
         f"Instruction Files (first {MAX_INSTRUCTION_CHARS} chars total):\n{docs_text}",

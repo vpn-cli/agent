@@ -199,6 +199,17 @@ def _build_repair_message(
     )
 
 
+def _is_test_mentioned(test_id: str, task_lower: str) -> bool:
+    """Return True if a test ID or its test function name appears in task_lower."""
+    if test_id.lower() in task_lower:
+        return True
+    node_part = test_id.split("::")[-1]
+    if node_part and node_part.lower() in task_lower:
+        return True
+    func_name = node_part.split("[", 1)[0]
+    return bool(func_name and func_name.lower() in task_lower)
+
+
 def _append_extra_notes(
     notes: list[str],
     task: str,
@@ -230,6 +241,15 @@ def _append_extra_notes(
     if verification is not None and verification.still_failing:
         for test_id in sorted(verification.still_failing):
             notes.append(f"Pre-existing failure still failing: {test_id}")
+
+    if verification is not None and verification.fixed:
+        task_lower = task.lower()
+        if not any(_is_test_mentioned(test_id, task_lower) for test_id in verification.fixed):
+            ids = ", ".join(sorted(verification.fixed))
+            notes.append(
+                f"The change also fixed pre-existing failure(s) the task did not mention: {ids}. "
+                "Review for scope creep."
+            )
 
 
 def _normalize_plan_path(preflight: Preflight, raw_path: str) -> str:
@@ -317,7 +337,13 @@ class Agent:
             )
 
         plan = dict(args)
-        return True, "Plan accepted. Editing tools are now available.", plan
+        return (
+            True,
+            "Plan accepted. Editing tools are now available. "
+            "Reminder: implement only what the task asks. "
+            "Do not fix unrelated pre-existing failures.",
+            plan,
+        )
 
     def _handle_ask_user(
         self,

@@ -884,3 +884,79 @@ def test_text_only_reply_uses_tool_choice_required_and_finishes(tmp_path: Path) 
     assert result.status == "VERIFIED"
     assert result.stop_reason == "finished"
     assert fake_llm.received_tool_choices == ["auto", "auto", "required", "auto", "required"]
+
+
+def test_submit_plan_reminder_and_scope_creep_note(tmp_path: Path) -> None:
+    repo, cfg, preflight, logger = _setup_agent_env(tmp_path)
+    fake_llm = FakeLLM(
+        [
+            make_tool_response(
+                "submit_plan",
+                {
+                    "summary": "Fix divide and also fix median",
+                    "files_to_change": ["mathutils/stats.py"],
+                    "steps": ["Fix median"],
+                    "assumptions": [],
+                    "check_command": "python -m pytest -q",
+                },
+                call_id="c1",
+            ),
+            make_tool_response(
+                "edit_file",
+                {
+                    "path": "mathutils/stats.py",
+                    "old_text": "return (sorted_vals[mid] + sorted_vals[mid + 1]) / 2",
+                    "new_text": "return (sorted_vals[mid - 1] + sorted_vals[mid]) / 2",
+                },
+                call_id="c2",
+            ),
+            make_tool_response("finish", {"summary": "Fixed median."}, call_id="c3"),
+        ]
+    )
+
+    result = Agent(cfg, preflight, fake_llm, logger, interactive=False).run(
+        "Update mean() to raise ValueError on empty list."
+    )
+
+    assert result.status == "VERIFIED"
+    plan_reply = [m for m in fake_llm.received_messages[1] if m.get("role") == "tool"][0]["content"]
+    assert "Reminder: implement only what the task asks. Do not fix unrelated pre-existing failures." in plan_reply
+    assert any(
+        "The change also fixed pre-existing failure(s) the task did not mention: "
+        "tests/test_stats.py::test_median_even. Review for scope creep."
+        in note
+        for note in result.notes
+    )
+
+    # When task explicitly mentions the fixed test name, scope-creep note is omitted
+    repo2, cfg2, preflight2, logger2 = _setup_agent_env(tmp_path / "mentioned")
+    fake_llm2 = FakeLLM(
+        [
+            make_tool_response(
+                "submit_plan",
+                {
+                    "summary": "Fix test_median_even",
+                    "files_to_change": ["mathutils/stats.py"],
+                    "steps": ["Fix median"],
+                    "assumptions": [],
+                    "check_command": "python -m pytest -q",
+                },
+                call_id="c1",
+            ),
+            make_tool_response(
+                "edit_file",
+                {
+                    "path": "mathutils/stats.py",
+                    "old_text": "return (sorted_vals[mid] + sorted_vals[mid + 1]) / 2",
+                    "new_text": "return (sorted_vals[mid - 1] + sorted_vals[mid]) / 2",
+                },
+                call_id="c2",
+            ),
+            make_tool_response("finish", {"summary": "Fixed median."}, call_id="c3"),
+        ]
+    )
+    result2 = Agent(cfg2, preflight2, fake_llm2, logger2, interactive=False).run(
+        "Fix test_median_even."
+    )
+    assert result2.status == "VERIFIED"
+    assert not any("Review for scope creep" in note for note in result2.notes)

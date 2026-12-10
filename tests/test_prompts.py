@@ -64,6 +64,7 @@ def test_build_context_message_includes_facts_tree_docs_and_task_bookends(
     assert msg.endswith(f"Task Reminder:\n{task}")
     assert "Python" in msg
     assert "python -m pytest -q" in msg
+    assert "Pre-existing failures (OUT OF SCOPE unless the task explicitly asks for them):" in msg
     assert "tests/test_stats.py::test_median_even" in msg
     assert "notes.txt" in msg
     assert "mathutils/" in msg
