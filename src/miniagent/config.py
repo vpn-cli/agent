@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"  # verify the current model id in Google AI Studio
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"  # verify the current model id in Google AI Studio
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 
 PROVIDERS: dict[str, dict[str, str]] = {

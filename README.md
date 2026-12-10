@@ -48,7 +48,7 @@ Settings are loaded from `.env` (via `python-dotenv`) and environment variables.
 
 **Default models:**
 
-- `gemini`: `gemini-3.8-flash` (`DEFAULT_GEMINI_MODEL` in [src/miniagent/config.py](src/miniagent/config.py))
+- `gemini`: `gemini-3.5-flash-lite` (`DEFAULT_GEMINI_MODEL` in [src/miniagent/config.py](src/miniagent/config.py))
 - `groq`: `openai/gpt-oss-120b` (`DEFAULT_GROQ_MODEL` in [src/miniagent/config.py](src/miniagent/config.py))
 
 **How fallback works:** On rate limits (HTTP 429), timeouts, or 5xx errors, `LLMClient` retries the primary provider up to 3 times with exponential backoff (1s, 2s, 4s). If all retries fail and `MINIAGENT_FALLBACK_PROVIDER` has its API key set, the client tries the fallback provider using that provider's default model and stays on the fallback provider for the rest of the run (sticky fallback). If the fallback provider's key is not set, fallback is disabled.
