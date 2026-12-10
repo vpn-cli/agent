@@ -1,0 +1,30 @@
+diff --git a/mathutils/stats.py b/mathutils/stats.py
+index 1c9d9bc..a3bb0aa 100644
+--- a/mathutils/stats.py
++++ b/mathutils/stats.py
+@@ -3,6 +3,8 @@
+ 
+ def mean(values: list[float]) -> float:
+     """Return the arithmetic mean of values."""
++    if not values:
++        raise ValueError("values must not be empty")
+     return sum(values) / len(values)
+ 
+ 
+diff --git a/tests/test_stats.py b/tests/test_stats.py
+index 89d65f3..8690383 100644
+--- a/tests/test_stats.py
++++ b/tests/test_stats.py
+@@ -7,6 +7,12 @@ def test_mean() -> None:
+     assert mean([2, 4, 6]) == 4.0
+ 
+ 
++def test_mean_empty() -> None:
++    import pytest
++    with pytest.raises(ValueError, match="values must not be empty"):
++        mean([])
++
++
+ def test_median_odd() -> None:
+     assert median([3, 1, 2]) == 2.0
+ 
