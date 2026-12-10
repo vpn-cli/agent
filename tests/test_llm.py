@@ -389,3 +389,44 @@ def test_tool_choice_required_forwarded_and_400_falls_back_to_auto(
     assert resp.text == "ok"
     assert seen_choices == ["required", "auto"]
     assert any("400" in rec.message and "auto" in rec.message for rec in caplog.records)
+
+
+def test_primary_and_fallback_both_fail_includes_both_errors_redacted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("miniagent.llm.time.sleep", lambda _s: None)
+
+    class FakeForbiddenError(Exception):
+        def __init__(self, message: str) -> None:
+            super().__init__(message)
+            self.status_code = 403
+
+    def factory(api_key: str, base_url: str) -> SimpleNamespace:
+        class FakeCompletions:
+            def create(self, **kwargs: Any) -> SimpleNamespace:
+                if api_key == "gem-secret-key":
+                    raise FakeRateLimitError("Gemini quota exhausted for gem-secret-key")
+                raise FakeForbiddenError("Groq blocked network for groq-secret-key")
+
+        return SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+
+    cfg = Config(
+        provider="gemini",
+        model="gemini-3.5-flash-lite",
+        api_key="gem-secret-key",
+        fallback_provider="groq",
+        fallback_model="openai/gpt-oss-120b",
+        fallback_api_key="groq-secret-key",
+    )
+    client = LLMClient(cfg, client_factory=factory)
+
+    with pytest.raises(LLMError) as exc_info:
+        client.chat([{"role": "user", "content": "ping"}])
+
+    err = str(exc_info.value)
+    assert "gemini" in err
+    assert "Gemini quota exhausted" in err
+    assert "groq" in err
+    assert "Groq blocked network" in err
+    assert "gem-secret-key" not in err
+    assert "groq-secret-key" not in err

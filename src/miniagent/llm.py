@@ -368,11 +368,12 @@ class LLMClient:
                     tool_choice=tool_choice,
                 )
             except Exception as fb_exc:
+                assert last_exc is not None
+                primary_detail = _format_provider_error(last_exc, self.cfg)
+                fallback_detail = _format_provider_error(fb_exc, self.cfg)
                 raise LLMError(
-                    self._safe_error_message(
-                        f"Primary ({provider}) and fallback ({self.cfg.fallback_provider}) failed",
-                        fb_exc,
-                    )
+                    f"Primary ({provider}) failed: {primary_detail}; "
+                    f"fallback ({self.cfg.fallback_provider}) failed: {fallback_detail}"
                 ) from fb_exc
 
             self._active_provider = self.cfg.fallback_provider
