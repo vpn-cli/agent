@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Sequence
 
 from rich.console import Console
+from rich.markdown import Markdown
 from rich.markup import escape
 
-from miniagent.agent import Agent, RunResult
+from miniagent.agent import Agent
 from miniagent.config import (
     PROVIDERS,
     ConfigError,
@@ -99,7 +100,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cfg = load_config(args.provider, args.model)
     except ConfigError as exc:
         console.print(f"[red]Error:[/red] {exc}")
-        return 1
+        return 2
 
     if args.max_steps is not None:
         cfg = replace(cfg, max_tool_calls=args.max_steps)
@@ -127,40 +128,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         interactive=args.interactive,
     )
     result = agent.run(args.task)
-    _print_run_summary(console, result, cfg.max_tool_calls, logger.log_path)
+    report_path = logger.run_dir / "summary.md"
+    if report_path.is_file():
+        console.print("")
+        console.print(Markdown(report_path.read_text(encoding="utf-8")))
 
-    verdict = result.verification.verdict if result.verification is not None else None
-    if result.status == "finished" and verdict in ("no_new_failures", "passed_unparsed"):
-        return 0
-    return 1
-
-
-def _print_run_summary(
-    console: Console,
-    result: RunResult,
-    max_steps: int,
-    log_path: Path,
-) -> None:
-    """Print the final summary block at the end of a miniagent run."""
-    console.print("")
-    console.print("[bold]--- Run Summary ---[/bold]")
-    console.print(f"[bold]Status:[/bold] {result.status}")
-    console.print(f"[bold]Tool calls used:[/bold] {result.tool_calls_used}/{max_steps}")
-    changed = sorted(result.changed_files)
-    console.print(
-        "[bold]Changed files:[/bold] " + (", ".join(changed) if changed else "(none)")
-    )
-    if result.verification is not None:
-        console.print(
-            f"[bold]Verification:[/bold] {result.verification.verdict} - "
-            f"{escape(result.verification.explanation)}"
-        )
-    else:
-        console.print("[bold]Verification:[/bold] (none)")
-    console.print(
-        f"[bold]Patch:[/bold] {result.patch_path if result.patch_path else '(none)'}"
-    )
-    console.print(f"[bold]Log:[/bold] {log_path}")
+    exit_codes = {
+        "VERIFIED": 0,
+        "FAILED": 1,
+        "UNVERIFIED": 3,
+        "NO_CHANGE": 3,
+    }
+    return exit_codes.get(result.status, 3)
 
 
 def _print_preflight_report(console: Console, preflight: Preflight) -> None:
