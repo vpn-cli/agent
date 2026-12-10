@@ -3,23 +3,24 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
 
 from rich.console import Console
+from rich.markup import escape
 
+from miniagent.agent import Agent, RunResult
 from miniagent.config import (
     PROVIDERS,
-    Config,
     ConfigError,
     load_config,
     redact,
-    resolve_model,
 )
 from miniagent.gitguard import GitError
 from miniagent.llm import LLMClient, LLMError
+from miniagent.logger import RunLogger, default_run_dir
 from miniagent.preflight import Preflight, run_preflight
 from miniagent.workspace import WorkspaceError
 
@@ -90,44 +91,76 @@ def main(argv: Sequence[str] | None = None) -> int:
         console.print(f"[bold]Reply:[/bold] {reply}")
         return 0
 
+    if args.max_steps is not None and args.max_steps < 1:
+        console.print("[red]Error:[/red] --max-steps must be at least 1.")
+        return 2
+
     try:
         cfg = load_config(args.provider, args.model)
-        effective_provider = cfg.provider
-        effective_model = cfg.model
-        default_max_steps = cfg.max_tool_calls
-        preflight_cfg = cfg
-    except ConfigError:
-        effective_provider = (
-            args.provider or os.getenv("MINIAGENT_PROVIDER") or "gemini"
-        ).strip().lower()
-        effective_model = (
-            resolve_model(effective_provider, args.model)
-            if effective_provider in PROVIDERS
-            else (args.model or "").strip()
-        )
-        default_max_steps = Config.max_tool_calls
-        preflight_cfg = Config(
-            provider=effective_provider,
-            model=effective_model,
-            api_key="",
-        )
+    except ConfigError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        return 1
 
-    max_steps = args.max_steps if args.max_steps is not None else default_max_steps
+    if args.max_steps is not None:
+        cfg = replace(cfg, max_tool_calls=args.max_steps)
 
     try:
-        preflight = run_preflight(repo_path, preflight_cfg)
+        preflight = run_preflight(repo_path, cfg)
     except (GitError, WorkspaceError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         return 2
 
     _print_preflight_report(console, preflight)
-    console.print(f"[bold]Task:[/bold] {args.task}")
-    console.print(f"[bold]Provider:[/bold] {effective_provider}")
-    console.print(f"[bold]Model:[/bold] {effective_model}")
-    console.print(f"[bold]Max steps:[/bold] {max_steps}")
+    console.print(f"[bold]Task:[/bold] {escape(args.task)}")
+    console.print(f"[bold]Provider:[/bold] {cfg.provider}")
+    console.print(f"[bold]Model:[/bold] {cfg.model}")
+    console.print(f"[bold]Max steps:[/bold] {cfg.max_tool_calls}")
     console.print(f"[bold]Interactive:[/bold] {args.interactive}")
-    console.print("Agent loop not implemented yet (Phase 4)")
-    return 0
+
+    logger = RunLogger(default_run_dir(), cfg, console=console)
+    llm = LLMClient(cfg)
+    agent = Agent(
+        cfg=cfg,
+        preflight=preflight,
+        llm=llm,
+        logger=logger,
+        interactive=args.interactive,
+    )
+    result = agent.run(args.task)
+    _print_run_summary(console, result, cfg.max_tool_calls, logger.log_path)
+
+    verdict = result.verification.verdict if result.verification is not None else None
+    if result.status == "finished" and verdict in ("no_new_failures", "passed_unparsed"):
+        return 0
+    return 1
+
+
+def _print_run_summary(
+    console: Console,
+    result: RunResult,
+    max_steps: int,
+    log_path: Path,
+) -> None:
+    """Print the final summary block at the end of a miniagent run."""
+    console.print("")
+    console.print("[bold]--- Run Summary ---[/bold]")
+    console.print(f"[bold]Status:[/bold] {result.status}")
+    console.print(f"[bold]Tool calls used:[/bold] {result.tool_calls_used}/{max_steps}")
+    changed = sorted(result.changed_files)
+    console.print(
+        "[bold]Changed files:[/bold] " + (", ".join(changed) if changed else "(none)")
+    )
+    if result.verification is not None:
+        console.print(
+            f"[bold]Verification:[/bold] {result.verification.verdict} - "
+            f"{escape(result.verification.explanation)}"
+        )
+    else:
+        console.print("[bold]Verification:[/bold] (none)")
+    console.print(
+        f"[bold]Patch:[/bold] {result.patch_path if result.patch_path else '(none)'}"
+    )
+    console.print(f"[bold]Log:[/bold] {log_path}")
 
 
 def _print_preflight_report(console: Console, preflight: Preflight) -> None:
