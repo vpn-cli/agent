@@ -14,6 +14,23 @@ _PYTEST_SUMMARY_RE = re.compile(
     r"(?:\s+in\s+\S+(?:\s+\([^)]+\))?)?$",
     re.IGNORECASE,
 )
+_TEST_COUNT_TOKEN_RE = re.compile(r"(\d+)\s+(passed|failed|errors?)\b", re.IGNORECASE)
+
+
+def parse_test_count(summary: str) -> int | None:
+    """Parse total (passed + failed + errors) count from a pytest summary line."""
+    cleaned = summary.strip().strip("=").strip()
+    if not cleaned:
+        return None
+    lower = cleaned.lower()
+    if lower == "no tests collected" or lower.startswith("no tests ran"):
+        return 0
+    matches = _TEST_COUNT_TOKEN_RE.findall(cleaned)
+    if matches:
+        return sum(int(num) for num, _kind in matches)
+    if _PYTEST_SUMMARY_RE.match(cleaned):
+        return 0
+    return None
 
 
 @dataclass

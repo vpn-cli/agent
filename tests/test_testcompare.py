@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from miniagent.runner import CommandResult
-from miniagent.testcompare import compare, from_command_result
+from miniagent.testcompare import compare, from_command_result, parse_test_count
 
 
 def _make_result(
@@ -141,3 +143,22 @@ def test_non_pytest_output_falls_back_to_exit_codes() -> None:
 
     comp_pass = compare(baseline, from_command_result(after_pass))
     assert comp_pass.verdict == "passed_unparsed"
+
+
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [
+        ("10 passed in 0.08s", 10),
+        ("1 failed, 9 passed in 0.12s", 10),
+        ("1 failed, 9 passed, 1 error in 0.11s", 11),
+        ("2 errors in 0.05s", 2),
+        ("1 failed, 8 passed, 1 skipped in 0.10s", 9),
+        ("no tests collected", 0),
+        ("no tests ran in 0.01s", 0),
+        ("2 skipped in 0.01s", 0),
+        ("2 failing", None),
+        ("", None),
+    ],
+)
+def test_parse_test_count(summary: str, expected: int | None) -> None:
+    assert parse_test_count(summary) == expected

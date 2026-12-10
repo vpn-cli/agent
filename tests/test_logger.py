@@ -79,3 +79,41 @@ def test_logger_console_formatting_for_tools_plan_and_run_check(tmp_path: Path) 
     assert "exit 0" in out
     assert "test line 20" in out
     assert "Checking calc.py next." in out
+
+
+def test_logger_logs_repair_round_and_verification_round(tmp_path: Path) -> None:
+    from miniagent.testcompare import Comparison, TestRun
+
+    cfg = Config(provider="gemini", model="gemini-3.8-flash", api_key="secret-1")
+    buf = io.StringIO()
+    console = Console(file=buf, force_terminal=False, width=120)
+    logger = RunLogger(tmp_path / "run", cfg, console=console)
+
+    comp = Comparison(
+        introduced={"tests/test_calc.py::test_divide"},
+        fixed=set(),
+        still_failing=set(),
+        verdict="new_failures",
+        explanation="1 new test failure introduced (tests/test_calc.py::test_divide).",
+    )
+    after = TestRun(
+        command="python -m pytest -q",
+        exit_code=1,
+        failed={"tests/test_calc.py::test_divide"},
+        summary="1 failed, 9 passed in 0.10s",
+        parsed=True,
+    )
+    logger.log_verification(comp, after, round_num=1)
+    logger.log_repair_round(1, 3, "Fix divide with secret-1 redacted.")
+
+    out = buf.getvalue()
+    assert "Verification (round 1):" in out
+    assert "Repair round 1 of 3" in out
+    assert "secret-1" not in out
+    assert "***" in out
+
+    events = [json.loads(line) for line in logger.log_path.read_text(encoding="utf-8").splitlines()]
+    assert events[0]["kind"] == "verification"
+    assert events[0]["data"]["round"] == 1
+    assert events[1]["kind"] == "repair_round"
+    assert events[1]["data"]["round"] == 1

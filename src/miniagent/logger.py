@@ -299,10 +299,16 @@ class RunLogger:
 
         self.console.print(Panel("\n".join(body_lines), title="Plan", border_style="blue"))
 
-    def log_verification(self, comparison: Comparison, after: TestRun) -> None:
+    def log_verification(
+        self,
+        comparison: Comparison,
+        after: TestRun,
+        round_num: int = 0,
+    ) -> None:
         """Record verification event and print verdict summary."""
         self.event(
             "verification",
+            round=round_num,
             command=after.command,
             exit_code=after.exit_code,
             summary=after.summary,
@@ -313,9 +319,28 @@ class RunLogger:
             still_failing=sorted(comparison.still_failing),
         )
         color = "green" if comparison.verdict in ("no_new_failures", "passed_unparsed") else "red"
+        round_label = f" (round {round_num})" if round_num > 0 else ""
         self.console.print(
-            f"[bold]Verification:[/bold] [{color}]{escape(comparison.verdict)}[/{color}] "
+            f"[bold]Verification{escape(round_label)}:[/bold] "
+            f"[{color}]{escape(comparison.verdict)}[/{color}] "
             f"- {escape(comparison.explanation)}"
+        )
+
+    def log_repair_round(self, round_num: int, max_rounds: int, message: str) -> None:
+        """Record repair_round event and print the repair prompt sent to the model."""
+        safe_msg = redact(message, self.cfg)
+        self.event(
+            "repair_round",
+            round=round_num,
+            max_rounds=max_rounds,
+            message=safe_msg,
+        )
+        self.console.print(
+            Panel(
+                escape(safe_msg),
+                title=f"Repair round {round_num} of {max_rounds}",
+                border_style="yellow",
+            )
         )
 
     def log_run_end(
@@ -327,15 +352,23 @@ class RunLogger:
         patch_path: Path | None,
         notes: list[str],
         error: str | None = None,
+        stop_reason: str | None = None,
+        status_reason: str | None = None,
+        repair_rounds: int = 0,
+        report_path: Path | None = None,
     ) -> None:
         """Record run_end event."""
         self.event(
             "run_end",
             status=status,
+            stop_reason=stop_reason,
+            status_reason=status_reason,
+            repair_rounds=repair_rounds,
             tool_calls_used=tool_calls_used,
             changed_files=sorted(changed_files),
             created_files=sorted(created_files),
             patch_path=str(patch_path) if patch_path else None,
+            report_path=str(report_path) if report_path else None,
             notes=notes,
             error=error,
         )
