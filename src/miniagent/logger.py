@@ -195,7 +195,8 @@ class RunLogger:
         arg_text = _format_arg_summary(args, self.cfg)
         status_label = self._format_outcome_label(name, ok, safe_content, data)
         status_style = "green" if ok else "red"
-        prefix = f"[bold][step {step}/{max_steps}][/bold] [bold]{escape(name)}[/bold]"
+        step_tag = escape(f"[step {step}/{max_steps}]")
+        prefix = f"[bold]{step_tag}[/bold] [bold]{escape(name)}[/bold]"
         if arg_text:
             prefix += f"  {escape(arg_text)}"
         self.console.print(f"{prefix}  -> [{status_style}]{escape(status_label)}[/{status_style}]")
@@ -256,8 +257,9 @@ class RunLogger:
         else:
             badge = f"[red]exit {exit_code}[/red]"
 
+        step_tag = escape(f"[step {step}/{max_steps}]")
         self.console.print(
-            f"[bold][step {step}/{max_steps}][/bold] [bold]run_check[/bold]  "
+            f"[bold]{step_tag}[/bold] [bold]run_check[/bold]  "
             f"command={escape(cmd)}  -> {badge}"
         )
 
