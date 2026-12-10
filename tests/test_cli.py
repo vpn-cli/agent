@@ -158,3 +158,24 @@ def test_cli_non_ping_provider_groq_ignores_mismatched_env_model(
     assert "groq" in captured.out
     assert DEFAULT_GROQ_MODEL in captured.out
     assert "gemini-3.8-flash" not in captured.out
+
+
+def test_preflight_report_shows_generated_files_ignored(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _init_git_repo(tmp_path)
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "mod.pyc").write_bytes(b"\x00")
+    (tmp_path / "extra.pyo").write_bytes(b"\x00")
+
+    from rich.console import Console
+    from miniagent.cli import _print_preflight_report
+    from miniagent.preflight import run_preflight
+
+    preflight = run_preflight(tmp_path, Config(provider="gemini", model="gemini-3.8-flash", api_key=""))
+    _print_preflight_report(Console(), preflight)
+    captured = capsys.readouterr()
+
+    assert "2 generated files ignored" in captured.out
+    assert "__pycache__/mod.pyc" not in captured.out

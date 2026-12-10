@@ -8,11 +8,20 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from miniagent.workspace import Workspace
+from miniagent.workspace import Workspace, is_ignored_dir
 
 ALLOWED_GIT_SUBCOMMANDS: frozenset[str] = frozenset(
     {"rev-parse", "status", "diff", "ls-files"}
 )
+_GENERATED_SUFFIXES: tuple[str, ...] = (".pyc", ".pyo", ".class")
+
+
+def is_generated_path(rel_path: str) -> bool:
+    """Return True if rel_path is inside an ignored directory or is a compiled artifact."""
+    norm = rel_path.replace("\\", "/")
+    if norm.lower().endswith(_GENERATED_SUFFIXES):
+        return True
+    return any(part and is_ignored_dir(part) for part in norm.split("/"))
 
 
 class GitError(Exception):
@@ -109,7 +118,7 @@ class GitGuard:
 
     def protected_paths(self, snapshot: GitSnapshot) -> set[str]:
         """Return the set of dirty paths that the agent must not modify."""
-        return set(snapshot.dirty.keys())
+        return {path for path in snapshot.dirty if not is_generated_path(path)}
 
     def diff_for(self, paths: set[str], created: set[str]) -> str:
         """Build a unified diff containing only the tracked edits and new files in paths/created."""

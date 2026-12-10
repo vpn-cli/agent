@@ -129,6 +129,29 @@ def test_diff_for_includes_agent_changes_only(tmp_path: Path) -> None:
     assert patch_dest.read_text(encoding="utf-8") == diff
 
 
+def test_generated_files_stay_in_dirty_but_excluded_from_protected_paths(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    (repo / "__pycache__").mkdir()
+    (repo / "__pycache__" / "tracked.cpython-314.pyc").write_bytes(b"\x00pyc")
+    (repo / "temp.pyo").write_bytes(b"\x00pyo")
+    (repo / "Main.class").write_bytes(b"\x00cls")
+    (repo / ".pytest_cache").mkdir()
+    (repo / ".pytest_cache" / "README.md").write_text("cache\n", encoding="utf-8")
+    (repo / "user_dirty.py").write_text("u = 2\n", encoding="utf-8")
+
+    guard = GitGuard(repo)
+    snap = guard.snapshot()
+
+    assert "__pycache__/tracked.cpython-314.pyc" in snap.dirty
+    assert "temp.pyo" in snap.dirty
+    assert "Main.class" in snap.dirty
+    assert ".pytest_cache/README.md" in snap.dirty
+    assert "user_dirty.py" in snap.dirty
+
+    protected = guard.protected_paths(snap)
+    assert protected == {"user_dirty.py"}
+
+
 @pytest.mark.parametrize(
     "subcmd",
     ["reset", "checkout", "stash", "clean", "commit", "add", "restore"],

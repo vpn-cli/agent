@@ -135,6 +135,7 @@ def _print_preflight_report(console: Console, preflight: Preflight) -> None:
     snap = preflight.snapshot
     proj = preflight.project
     protected = sorted(preflight.git.protected_paths(snap))
+    ignored_count = len(snap.dirty) - len(protected)
 
     console.print(f"[bold]Repo:[/bold] {preflight.ws.root}")
     console.print(f"[bold]HEAD:[/bold] {snap.head or '(no commits)'}")
@@ -143,8 +144,12 @@ def _print_preflight_report(console: Console, preflight: Preflight) -> None:
         for rel_path in protected:
             status = snap.dirty.get(rel_path, "")
             console.print(f"  - {rel_path} [{status}]")
+    elif ignored_count > 0:
+        console.print("[bold]Protected files:[/bold] (none)")
     else:
         console.print("[bold]Protected files:[/bold] working tree clean")
+    if ignored_count > 0:
+        console.print(f"[dim]{ignored_count} generated files ignored[/dim]")
 
     langs = ", ".join(proj.languages) if proj.languages else "(none detected)"
     console.print(f"[bold]Languages:[/bold] {langs}")
