@@ -29,7 +29,9 @@ def test_preflight_on_sample_repo(tmp_path: Path) -> None:
     assert preflight.baseline is not None
     assert preflight.baseline.parsed is True
     assert preflight.baseline.failed == {"tests/test_stats.py::test_median_even"}
+    assert "tests/test_calc.py::test_add" in preflight.baseline.passed
     assert preflight.baseline_command is not None
+    assert preflight.baseline_command.command == "python -m pytest -q -rA"
     assert preflight.baseline_command.origin == "harness"
 
     ctx = build_tool_context(preflight, cfg)

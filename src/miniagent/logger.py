@@ -317,6 +317,7 @@ class RunLogger:
             introduced=sorted(comparison.introduced),
             fixed=sorted(comparison.fixed),
             still_failing=sorted(comparison.still_failing),
+            missing=sorted(comparison.missing),
         )
         color = "green" if comparison.verdict in ("no_new_failures", "passed_unparsed") else "red"
         round_label = f" (round {round_num})" if round_num > 0 else ""

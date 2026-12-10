@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass, field
 
 from miniagent.runner import CommandResult
@@ -40,6 +41,7 @@ class TestRun:
     command: str
     exit_code: int | None
     failed: set[str] = field(default_factory=set)
+    passed: set[str] = field(default_factory=set)
     summary: str = ""
     parsed: bool = False
     timed_out: bool = False
@@ -55,6 +57,18 @@ class Comparison:
     still_failing: set[str]
     verdict: str
     explanation: str
+    missing: set[str] = field(default_factory=set)
+
+
+def harness_test_command(command: str) -> str:
+    """Return command with -rA added for pytest runs so PASSED IDs are listed."""
+    try:
+        tokens = shlex.split(command.replace("\\", "/"))
+    except ValueError:
+        tokens = command.split()
+    if any("pytest" in tok.lower() for tok in tokens) and "-rA" not in tokens:
+        return f"{command.rstrip()} -rA"
+    return command
 
 
 def _looks_like_pytest_command(result: CommandResult) -> bool:
@@ -117,8 +131,13 @@ def from_command_result(result: CommandResult) -> TestRun:
     summary_line = _extract_pytest_summary(lines)
     if summary_line is not None:
         failed: set[str] = set()
+        passed: set[str] = set()
         for line in lines:
-            if line.startswith("FAILED "):
+            if line.startswith("PASSED "):
+                test_id = line[len("PASSED ") :].strip().replace("\\", "/")
+                if test_id:
+                    passed.add(test_id)
+            elif line.startswith("FAILED "):
                 rest = line[len("FAILED ") :]
                 test_id = rest.split(" - ", 1)[0].strip().replace("\\", "/")
                 if test_id:
@@ -132,6 +151,7 @@ def from_command_result(result: CommandResult) -> TestRun:
             command=result.command,
             exit_code=result.exit_code,
             failed=failed,
+            passed=passed,
             summary=summary_line,
             parsed=True,
             timed_out=False,
@@ -182,8 +202,9 @@ def compare(baseline: TestRun | None, after: TestRun) -> Comparison:
 
     if baseline is not None and baseline.parsed and after.parsed:
         introduced = after.failed - baseline.failed
-        fixed = baseline.failed - after.failed
+        fixed = baseline.failed & after.passed
         still_failing = after.failed & baseline.failed
+        missing = (baseline.passed | baseline.failed) - (after.passed | after.failed)
 
         if introduced:
             intro_list = ", ".join(sorted(introduced))
@@ -191,12 +212,15 @@ def compare(baseline: TestRun | None, after: TestRun) -> Comparison:
             explanation = f"{len(introduced)} new test {noun} introduced ({intro_list})."
             if still_failing:
                 explanation += f" {len(still_failing)} baseline failure(s) remain."
+            if missing:
+                explanation += f" {len(missing)} baseline test(s) no longer run."
             return Comparison(
                 introduced=introduced,
                 fixed=fixed,
                 still_failing=still_failing,
                 verdict="new_failures",
                 explanation=explanation,
+                missing=missing,
             )
 
         if still_failing and not fixed:
@@ -218,8 +242,15 @@ def compare(baseline: TestRun | None, after: TestRun) -> Comparison:
                 f"{len(fixed)} previously failing test(s) fixed and {len(still_failing)} "
                 f"still failing ({still_list}); no new failures."
             )
+        elif missing:
+            missing_list = ", ".join(sorted(missing))
+            explanation = f"{len(missing)} test(s) from the baseline no longer run ({missing_list})."
         else:
             explanation = "All tests passed; no new failures."
+
+        if missing and (still_failing or fixed):
+            missing_list = ", ".join(sorted(missing))
+            explanation += f" {len(missing)} test(s) from the baseline no longer run ({missing_list})."
 
         return Comparison(
             introduced=introduced,
@@ -227,6 +258,7 @@ def compare(baseline: TestRun | None, after: TestRun) -> Comparison:
             still_failing=still_failing,
             verdict="no_new_failures",
             explanation=explanation,
+            missing=missing,
         )
 
     if after.exit_code == 0:

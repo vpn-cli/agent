@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from miniagent.runner import CommandResult
-from miniagent.testcompare import compare, from_command_result, parse_test_count
+from miniagent.testcompare import compare, from_command_result, harness_test_command, parse_test_count
 
 
 def _make_result(
@@ -78,10 +78,15 @@ def test_new_failure_gives_new_failures_verdict() -> None:
 
 def test_fixed_test_lands_in_fixed() -> None:
     baseline_out = (
+        "PASSED tests/test_stats.py::test_mean\n"
         "FAILED tests/test_stats.py::test_median_even - AssertionError\n"
         "1 failed, 9 passed in 0.10s\n"
     )
-    after_out = "10 passed in 0.09s\n"
+    after_out = (
+        "PASSED tests/test_stats.py::test_mean\n"
+        "PASSED tests/test_stats.py::test_median_even\n"
+        "10 passed in 0.09s\n"
+    )
 
     baseline = from_command_result(_make_result(stdout=baseline_out, exit_code=1))
     after = from_command_result(_make_result(stdout=after_out, exit_code=0))
@@ -89,8 +94,37 @@ def test_fixed_test_lands_in_fixed() -> None:
 
     assert comp.verdict == "no_new_failures"
     assert comp.fixed == {"tests/test_stats.py::test_median_even"}
+    assert comp.missing == set()
     assert comp.introduced == set()
     assert comp.still_failing == set()
+
+
+def test_deleted_failing_test_lands_in_missing_not_fixed() -> None:
+    baseline_out = (
+        "PASSED tests/test_stats.py::test_mean\n"
+        "FAILED tests/test_stats.py::test_median_even - AssertionError\n"
+        "1 failed, 1 passed in 0.10s\n"
+    )
+    after_out = (
+        "PASSED tests/test_stats.py::test_mean\n"
+        "1 passed in 0.05s\n"
+    )
+
+    baseline = from_command_result(_make_result(stdout=baseline_out, exit_code=1))
+    after = from_command_result(_make_result(stdout=after_out, exit_code=0))
+    comp = compare(baseline, after)
+
+    assert comp.fixed == set()
+    assert comp.missing == {"tests/test_stats.py::test_median_even"}
+    assert "no longer run" in comp.explanation
+
+
+def test_harness_test_command_adds_rA_only_for_pytest() -> None:
+    assert harness_test_command("python -m pytest -q") == "python -m pytest -q -rA"
+    assert harness_test_command("pytest") == "pytest -rA"
+    assert harness_test_command("python -m pytest -q -rA") == "python -m pytest -q -rA"
+    assert harness_test_command("npm test") == "npm test"
+    assert harness_test_command("go test ./...") == "go test ./..."
 
 
 def test_exit_code_5_means_no_tests_collected() -> None:

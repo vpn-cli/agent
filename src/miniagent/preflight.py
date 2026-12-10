@@ -10,7 +10,7 @@ from miniagent.config import Config
 from miniagent.detect import ProjectInfo, detect
 from miniagent.gitguard import GitGuard, GitSnapshot
 from miniagent.runner import DEFAULT_ALLOWLIST, CommandResult, Runner
-from miniagent.testcompare import TestRun, from_command_result
+from miniagent.testcompare import TestRun, from_command_result, harness_test_command
 from miniagent.tools import ToolContext
 from miniagent.workspace import Workspace
 
@@ -47,7 +47,8 @@ def run_preflight(repo_path: str | Path, cfg: Config) -> Preflight:
     baseline: TestRun | None = None
     baseline_command: CommandResult | None = None
     if project.test_command:
-        baseline_command = replace(runner.run(project.test_command), origin="harness")
+        harness_cmd = harness_test_command(project.test_command)
+        baseline_command = replace(runner.run(harness_cmd), origin="harness")
         baseline = from_command_result(baseline_command)
 
     return Preflight(

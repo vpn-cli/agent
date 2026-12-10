@@ -151,7 +151,8 @@ def build_report(
             f"- Verdict: `{comp.verdict}` — {redact(comp.explanation, cfg)}\n"
             f"- Introduced: {_format_id_list(comp.introduced)}\n"
             f"- Fixed: {_format_id_list(comp.fixed)}\n"
-            f"- Still failing: {_format_id_list(comp.still_failing)}"
+            f"- Still failing: {_format_id_list(comp.still_failing)}\n"
+            f"- Missing: {_format_id_list(comp.missing)}"
         )
     else:
         sections.append("## Test comparison\n\n(No test comparison available.)")

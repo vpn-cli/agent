@@ -110,6 +110,12 @@ def decide_status(
         return "UNVERIFIED", "No test command was detected to verify changes."
 
     if verification.verdict in ("no_new_failures", "passed_unparsed"):
+        if verification.missing:
+            ids = ", ".join(sorted(verification.missing))
+            return (
+                "UNVERIFIED",
+                f"{len(verification.missing)} test(s) from the baseline no longer run: {ids}",
+            )
         return "VERIFIED", verification.explanation
 
     if verification.verdict == "new_failures":
@@ -178,20 +184,30 @@ def _build_repair_message(
     """Format the harness repair instruction appended after a failing verification."""
     if verification.introduced:
         new_failures = ", ".join(sorted(verification.introduced))
-    else:
+    elif verification.verdict == "failed_unparsed":
         new_failures = f"exit code changed from 0 to {after_run.exit_code}"
+    else:
+        new_failures = "none"
 
     still_failing = (
         ", ".join(sorted(verification.still_failing))
         if verification.still_failing
         else "none"
     )
+    missing_line = ""
+    if verification.missing:
+        missing_ids = ", ".join(sorted(verification.missing))
+        missing_line = (
+            f"Missing baseline tests (no longer run): {missing_ids}. "
+            "Restore them unless the task asked to remove them.\n"
+        )
     tail = _last_n_lines(after_cmd, 40)
     return (
         f"The harness ran `{command}` after your change. "
         f"Repair round {repair_round} of {max_repair_rounds}.\n"
         f"New failures caused by your change: {new_failures}.\n"
         f"Already failing before your change (ignore unless the task is about them): {still_failing}.\n"
+        f"{missing_line}"
         "Last 40 lines of output:\n"
         f"{tail}\n"
         "Fix the cause in the code. Do not delete or weaken tests to make them pass, "
@@ -533,8 +549,11 @@ class Agent:
 
             if finished:
                 if self.preflight.project.test_command:
+                    harness_cmd = testcompare.harness_test_command(
+                        self.preflight.project.test_command
+                    )
                     after_cmd = replace(
-                        self.preflight.runner.run(self.preflight.project.test_command),
+                        self.preflight.runner.run(harness_cmd),
                         origin="harness",
                     )
                     ctx.commands.append(after_cmd)
@@ -551,6 +570,7 @@ class Agent:
                     repair_needed = has_edits and (
                         verification.verdict == "new_failures"
                         or (verification.verdict == "failed_unparsed" and baseline_exit == 0)
+                        or bool(verification.missing)
                     )
                     if (
                         repair_needed
@@ -559,7 +579,7 @@ class Agent:
                     ):
                         repair_rounds += 1
                         repair_msg = _build_repair_message(
-                            command=self.preflight.project.test_command,
+                            command=after_cmd.command,
                             repair_round=repair_rounds,
                             max_repair_rounds=self.cfg.max_repair_rounds,
                             verification=verification,
@@ -589,8 +609,11 @@ class Agent:
             and not verified_after_last_step
             and self.preflight.project.test_command
         ):
+            harness_cmd = testcompare.harness_test_command(
+                self.preflight.project.test_command
+            )
             after_cmd = replace(
-                self.preflight.runner.run(self.preflight.project.test_command),
+                self.preflight.runner.run(harness_cmd),
                 origin="harness",
             )
             ctx.commands.append(after_cmd)

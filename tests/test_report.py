@@ -116,8 +116,10 @@ def test_report_has_all_10_sections_and_commands_from_harness_and_agent(tmp_path
     # Commands table includes both harness and agent commands
     commands_section = report_text.split("## Commands run", 1)[1].split("## Test comparison", 1)[0]
     assert "| harness |" in commands_section
+    assert "python -m pytest -q -rA" in commands_section
     assert "| agent |" in commands_section
     assert "python -m pytest -q tests/test_divide_zero.py" in commands_section
+    assert "- Missing:" in report_text
 
     assert "Pre-existing failure still failing: tests/test_stats.py::test_median_even" in report_text
     assert "0 of 3" in report_text

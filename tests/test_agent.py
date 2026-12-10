@@ -960,3 +960,79 @@ def test_submit_plan_reminder_and_scope_creep_note(tmp_path: Path) -> None:
     )
     assert result2.status == "VERIFIED"
     assert not any("Review for scope creep" in note for note in result2.notes)
+
+
+def test_deleted_failing_test_goes_to_missing_and_returns_unverified(tmp_path: Path) -> None:
+    repo, cfg, preflight, logger = _setup_agent_env(tmp_path)
+    fake_llm = FakeLLM(
+        [
+            make_tool_response(
+                "submit_plan",
+                {
+                    "summary": "Delete failing test",
+                    "files_to_change": ["tests/test_stats.py"],
+                    "steps": ["Remove failing test"],
+                    "assumptions": [],
+                    "check_command": "python -m pytest -q",
+                },
+                call_id="c1",
+            ),
+            make_tool_response(
+                "edit_file",
+                {
+                    "path": "tests/test_stats.py",
+                    "old_text": "\n\ndef test_median_even() -> None:\n    assert median([10, 20, 30, 40]) == 25.0",
+                    "new_text": "",
+                },
+                call_id="c2",
+            ),
+            make_tool_response("finish", {"summary": "Done"}, call_id="f0"),
+            make_tool_response("finish", {"summary": "Still done"}, call_id="f1"),
+            make_tool_response("finish", {"summary": "Still done"}, call_id="f2"),
+            make_tool_response("finish", {"summary": "Still done"}, call_id="f3"),
+        ]
+    )
+
+    result = Agent(cfg, preflight, fake_llm, logger, interactive=False).run("Update stats")
+
+    assert result.status == "UNVERIFIED"
+    assert result.repair_rounds == 3
+    assert result.verification is not None
+    assert result.verification.fixed == set()
+    assert result.verification.missing == {"tests/test_stats.py::test_median_even"}
+    assert (
+        result.status_reason
+        == "1 test(s) from the baseline no longer run: tests/test_stats.py::test_median_even"
+    )
+    repair_msgs = [
+        m["content"]
+        for m in fake_llm.received_messages[3]
+        if m.get("role") == "user" and "Repair round 1 of 3" in m.get("content", "")
+    ]
+    assert len(repair_msgs) == 1
+    assert "tests/test_stats.py::test_median_even" in repair_msgs[0]
+    assert "Restore them unless the task asked to remove them" in repair_msgs[0]
+
+
+def test_decide_status_missing_tests_returns_unverified() -> None:
+    comp = Comparison(
+        introduced=set(),
+        fixed=set(),
+        still_failing=set(),
+        verdict="no_new_failures",
+        explanation="1 test(s) from the baseline no longer run.",
+        missing={"tests/test_stats.py::test_median_even"},
+    )
+    baseline = _TestRun(command="pytest -rA", exit_code=1, summary="1 failed", parsed=True)
+    status, reason = decide_status(
+        stop_reason="finished",
+        changed_files={"tests/test_stats.py"},
+        created_files=set(),
+        verification=comp,
+        baseline=baseline,
+        has_test_command=True,
+        repair_rounds=0,
+        max_repair_rounds=3,
+    )
+    assert status == "UNVERIFIED"
+    assert reason == "1 test(s) from the baseline no longer run: tests/test_stats.py::test_median_even"
