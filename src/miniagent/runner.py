@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import shlex
 import subprocess
 import sys
@@ -94,6 +95,17 @@ def _truncate_output(text: str, max_chars: int) -> tuple[str, bool]:
     return f"{head}{marker}{tail}", True
 
 
+def _is_unsafe_path_value(value: str) -> bool:
+    """Return True if value is an absolute path, has a drive letter, or contains a '..' segment."""
+    if not value:
+        return False
+    if os.path.isabs(value) or posixpath.isabs(value):
+        return True
+    if len(value) >= 2 and value[0].isalpha() and value[1] == ":":
+        return True
+    return ".." in value.replace("\\", "/").split("/")
+
+
 class Runner:
     """Execute allowlisted verification commands inside a Workspace."""
 
@@ -109,14 +121,20 @@ class Runner:
             tuple(prefix) for prefix in allowlist
         )
 
-    def _is_allowlisted(self, argv: list[str]) -> bool:
-        """Return True if argv starts with any configured allowlist prefix."""
+    def _matched_prefix_len(self, argv: list[str]) -> int | None:
+        """Return the length of the longest matching allowlist prefix, or None."""
         norm_argv = [_normalize_token(tok) for tok in argv]
+        best: int | None = None
         for prefix in self.allowlist:
             norm_prefix = [_normalize_token(tok) for tok in prefix]
             if len(norm_argv) >= len(norm_prefix) and norm_argv[: len(norm_prefix)] == norm_prefix:
-                return True
-        return False
+                if best is None or len(norm_prefix) > best:
+                    best = len(norm_prefix)
+        return best
+
+    def _is_allowlisted(self, argv: list[str]) -> bool:
+        """Return True if argv starts with any configured allowlist prefix."""
+        return self._matched_prefix_len(argv) is not None
 
     def _resolve_python(self) -> str:
         """Return the target repo's venv python if present, otherwise sys.executable."""
@@ -154,15 +172,25 @@ class Runner:
                 return self._refused(command, [], f"Forbidden shell syntax {label} in command.")
 
         try:
-            argv = shlex.split(command)
+            argv = shlex.split(command.replace("\\", "/"))
         except ValueError as exc:
             return self._refused(command, [], f"Invalid command syntax: {exc}")
 
         if not argv:
             return self._refused(command, [], "Command is empty.")
 
-        if not self._is_allowlisted(argv):
+        prefix_len = self._matched_prefix_len(argv)
+        if prefix_len is None:
             return self._refused(command, argv, f"Command is not allowlisted: {argv[0]!r}")
+
+        for arg in argv[prefix_len:]:
+            check_val = arg.split("=", 1)[1] if arg.startswith("--") and "=" in arg else arg
+            if _is_unsafe_path_value(check_val):
+                return self._refused(
+                    command,
+                    argv,
+                    f"Command argument points outside repository: {arg!r}",
+                )
 
         exec_argv = list(argv)
         if _normalize_token(exec_argv[0]) == "python":

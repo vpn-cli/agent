@@ -123,3 +123,44 @@ def test_runner_accepts_exe_and_python_aliases(tmp_path: Path) -> None:
     assert res.refused_reason is None
     assert res.exit_code == 0
     assert res.argv[0] == sys.executable or "python" in res.argv[0].lower()
+
+
+def test_runner_converts_windows_backslashes_before_splitting(tmp_path: Path) -> None:
+    repo = tmp_path / "sample_repo"
+    make_sample_repo(repo)
+    runner = Runner(Workspace(repo), _make_cfg())
+
+    res = runner.run(r"python -m pytest tests\test_calc.py")
+
+    assert res.refused_reason is None
+    assert res.exit_code == 0
+    assert "tests/test_calc.py" in res.argv
+
+
+@pytest.mark.parametrize(
+    "bad_cmd",
+    [
+        "pytest --basetemp=C:/x",
+        "python -m pytest ../other",
+        "python -m pytest /etc",
+        "python -m pytest a/../b",
+        r"pytest --basetemp=C:\Users",
+    ],
+)
+def test_runner_refuses_path_arguments_outside_repo(tmp_path: Path, bad_cmd: str) -> None:
+    runner = Runner(Workspace(tmp_path), _make_cfg())
+    res = runner.run(bad_cmd)
+
+    assert res.refused_reason is not None
+    assert res.exit_code is None
+
+
+def test_runner_allows_repo_relative_path_and_keyword_filter(tmp_path: Path) -> None:
+    repo = tmp_path / "sample_repo"
+    make_sample_repo(repo)
+    runner = Runner(Workspace(repo), _make_cfg())
+
+    res = runner.run("python -m pytest tests/test_calc.py -k divide")
+
+    assert res.refused_reason is None
+    assert res.exit_code == 0
