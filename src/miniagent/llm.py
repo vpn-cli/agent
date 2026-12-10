@@ -13,6 +13,7 @@ from miniagent.config import PROVIDERS, Config, redact
 
 BACKOFF_SECONDS = (1, 2, 4)
 TEMPERATURE = 0.2
+MAX_ERROR_CHARS = 300
 
 
 class LLMError(Exception):
@@ -90,6 +91,58 @@ def _extract_usage(raw_usage: Any) -> dict[str, int] | None:
     return usage or None
 
 
+def _extract_body_message(body: Any) -> str | None:
+    """Extract the message field from a provider error response body."""
+    if isinstance(body, str):
+        stripped = body.strip()
+        if not stripped:
+            return None
+        try:
+            body = json.loads(stripped)
+        except json.JSONDecodeError:
+            return stripped
+
+    if isinstance(body, list) and body:
+        return _extract_body_message(body[0])
+
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"]).strip()
+        if isinstance(err, str) and err.strip():
+            return err.strip()
+        if body.get("message"):
+            return str(body["message"]).strip()
+
+    return None
+
+
+def _format_provider_error(exc: Exception, cfg: Config) -> str:
+    """Format HTTP status and response message from exc, redacted and capped."""
+    status_code = getattr(exc, "status_code", None)
+    response = getattr(exc, "response", None)
+    if status_code is None and response is not None:
+        status_code = getattr(response, "status_code", None)
+
+    body_msg = _extract_body_message(getattr(exc, "body", None))
+    if body_msg is None and response is not None:
+        try:
+            body_msg = _extract_body_message(response.json())
+        except Exception:
+            raw_text = getattr(response, "text", None)
+            if isinstance(raw_text, str):
+                body_msg = _extract_body_message(raw_text)
+
+    if not body_msg:
+        body_msg = str(exc).strip() or type(exc).__name__
+
+    raw_detail = f"HTTP {status_code}: {body_msg}" if status_code is not None else body_msg
+    redacted = redact(raw_detail, cfg)
+    if len(redacted) > MAX_ERROR_CHARS:
+        return redacted[: MAX_ERROR_CHARS - 3] + "..."
+    return redacted
+
+
 class LLMClient:
     """Single OpenAI-compatible client adapter for Gemini and Groq providers."""
 
@@ -141,7 +194,7 @@ class LLMClient:
         )
 
     def _safe_error_message(self, prefix: str, exc: Exception) -> str:
-        detail = redact(str(exc), self.cfg).strip() or type(exc).__name__
+        detail = _format_provider_error(exc, self.cfg)
         return f"{prefix}: {detail}"
 
     def chat(

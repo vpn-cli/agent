@@ -158,3 +158,37 @@ def test_non_retryable_error_redacts_api_key() -> None:
 
     assert "top-secret-value" not in str(exc_info.value)
     assert "***" in str(exc_info.value)
+
+
+def test_api_error_includes_status_body_message_truncated_and_redacted() -> None:
+    class FakeAPIStatusError(Exception):
+        def __init__(self, status_code: int, body: dict[str, Any]) -> None:
+            super().__init__("raw sdk error")
+            self.status_code = status_code
+            self.body = body
+
+    long_msg = "Invalid key top-secret-value: " + ("x" * 400)
+
+    def factory(api_key: str, base_url: str) -> SimpleNamespace:
+        class FakeCompletions:
+            def create(self, **kwargs: Any) -> SimpleNamespace:
+                raise FakeAPIStatusError(
+                    400,
+                    {"error": {"message": long_msg, "type": "invalid_request_error"}},
+                )
+
+        return SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+
+    cfg = Config(provider="gemini", model="gemini-2.5-flash", api_key="top-secret-value")
+    client = LLMClient(cfg, client_factory=factory)
+
+    with pytest.raises(LLMError) as exc_info:
+        client.chat([{"role": "user", "content": "ping"}])
+
+    err_text = str(exc_info.value)
+    assert "400" in err_text
+    assert "Invalid key ***:" in err_text
+    assert "top-secret-value" not in err_text
+    detail = err_text.split("LLM request failed (gemini): ", 1)[1]
+    assert len(detail) == 300
+    assert detail.endswith("...")
