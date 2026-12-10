@@ -18,7 +18,10 @@ from miniagent.config import (
     redact,
     resolve_model,
 )
+from miniagent.gitguard import GitError
 from miniagent.llm import LLMClient, LLMError
+from miniagent.preflight import Preflight, run_preflight
+from miniagent.workspace import WorkspaceError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,6 +95,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         effective_provider = cfg.provider
         effective_model = cfg.model
         default_max_steps = cfg.max_tool_calls
+        preflight_cfg = cfg
     except ConfigError:
         effective_provider = (
             args.provider or os.getenv("MINIAGENT_PROVIDER") or "gemini"
@@ -102,10 +106,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             else (args.model or "").strip()
         )
         default_max_steps = Config.max_tool_calls
+        preflight_cfg = Config(
+            provider=effective_provider,
+            model=effective_model,
+            api_key="",
+        )
 
     max_steps = args.max_steps if args.max_steps is not None else default_max_steps
 
-    console.print(f"[bold]Repo:[/bold] {repo_path.resolve()}")
+    try:
+        preflight = run_preflight(repo_path, preflight_cfg)
+    except (GitError, WorkspaceError) as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        return 2
+
+    _print_preflight_report(console, preflight)
     console.print(f"[bold]Task:[/bold] {args.task}")
     console.print(f"[bold]Provider:[/bold] {effective_provider}")
     console.print(f"[bold]Model:[/bold] {effective_model}")
@@ -113,6 +128,50 @@ def main(argv: Sequence[str] | None = None) -> int:
     console.print(f"[bold]Interactive:[/bold] {args.interactive}")
     console.print("Agent loop not implemented yet (Phase 4)")
     return 0
+
+
+def _print_preflight_report(console: Console, preflight: Preflight) -> None:
+    """Print a readable rich summary of git state, detected stack, and baseline tests."""
+    snap = preflight.snapshot
+    proj = preflight.project
+    protected = sorted(preflight.git.protected_paths(snap))
+
+    console.print(f"[bold]Repo:[/bold] {preflight.ws.root}")
+    console.print(f"[bold]HEAD:[/bold] {snap.head or '(no commits)'}")
+    if protected:
+        console.print(f"[bold]Protected files ({len(protected)}):[/bold]")
+        for rel_path in protected:
+            status = snap.dirty.get(rel_path, "")
+            console.print(f"  - {rel_path} [{status}]")
+    else:
+        console.print("[bold]Protected files:[/bold] working tree clean")
+
+    langs = ", ".join(proj.languages) if proj.languages else "(none detected)"
+    console.print(f"[bold]Languages:[/bold] {langs}")
+
+    if proj.test_command:
+        evidence_text = "; ".join(proj.evidence) if proj.evidence else "detected"
+        console.print(f"[bold]Test command:[/bold] {proj.test_command} ({evidence_text})")
+    else:
+        console.print("[bold]Test command:[/bold] (none)")
+
+    for note in proj.notes:
+        console.print(f"[bold]Note:[/bold] {note}")
+
+    instructions = ", ".join(proj.instruction_files) if proj.instruction_files else "(none)"
+    console.print(f"[bold]Instruction files:[/bold] {instructions}")
+
+    if preflight.baseline is not None:
+        base = preflight.baseline
+        console.print(f"[bold]Baseline summary:[/bold] {base.summary} (exit code: {base.exit_code})")
+        if base.failed:
+            console.print(f"[bold]Baseline failing tests ({len(base.failed)}):[/bold]")
+            for test_id in sorted(base.failed):
+                console.print(f"  - {test_id}")
+        else:
+            console.print("[bold]Baseline failing tests:[/bold] (none)")
+    else:
+        console.print("[bold]Baseline summary:[/bold] (skipped; no test command)")
 
 
 if __name__ == "__main__":

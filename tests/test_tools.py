@@ -147,6 +147,15 @@ def test_write_file_new_and_refuse_existing(tmp_path: Path) -> None:
     assert updated.ok is True
     assert (repo / "nested" / "new_file.py").read_text(encoding="utf-8") == "y = 2\n"
 
+    # Protected untracked path is refused by write_file.
+    untracked = repo / "notes.txt"
+    untracked.write_text("keep me\n", encoding="utf-8")
+    prot_ctx = _make_ctx(repo, protected_paths={"notes.txt"})
+    prot_write = write_file(prot_ctx, "notes.txt", "overwrite")
+    assert prot_write.ok is False
+    assert "protected" in prot_write.content.lower()
+    assert untracked.read_text(encoding="utf-8") == "keep me\n"
+
 
 def test_run_check_and_execute_validation(tmp_path: Path) -> None:
     repo = tmp_path / "repo"

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from miniagent.config import Config, ConfigError, load_config
+from miniagent.gitguard import GitError, GitGuard
 from miniagent.runner import Runner
 from miniagent.tools import ToolContext, ToolResult, execute
 from miniagent.workspace import Workspace, WorkspaceError
@@ -42,7 +43,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
-    ctx = ToolContext(ws=ws, runner=Runner(ws, cfg), cfg=cfg)
+    try:
+        git = GitGuard(ws)
+        protected_paths = git.protected_paths(git.snapshot())
+    except GitError:
+        protected_paths = set()
+
+    ctx = ToolContext(ws=ws, runner=Runner(ws, cfg), cfg=cfg, protected_paths=protected_paths)
 
     steps: list[tuple[str, str, dict[str, object]]] = [
         ("list_files()", "list_files", {}),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,20 @@ import pytest
 from miniagent.cli import main
 from miniagent.config import DEFAULT_GEMINI_MODEL, DEFAULT_GROQ_MODEL, Config
 from miniagent.llm import LLMResponse
+
+
+def _init_git_repo(repo: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git executable is not installed")
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "init"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
 
 
 def test_nonexistent_repo_exits_with_code_2(tmp_path: Path) -> None:
@@ -59,6 +75,7 @@ def test_non_ping_prints_placeholder(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    _init_git_repo(tmp_path)
     monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
@@ -66,7 +83,21 @@ def test_non_ping_prints_placeholder(
     captured = capsys.readouterr()
 
     assert code == 0
+    assert "working tree clean" in captured.out
     assert "Agent loop not implemented yet (Phase 4)" in captured.out
+
+
+def test_non_git_repo_exits_with_code_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
+    code = main(["--repo", str(tmp_path), "--task", "fix bug"])
+    captured = capsys.readouterr()
+
+    assert code == 2
+    assert "Error:" in captured.out
 
 
 def test_cli_provider_groq_uses_default_groq_model_and_fallback(
@@ -114,6 +145,7 @@ def test_cli_non_ping_provider_groq_ignores_mismatched_env_model(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    _init_git_repo(tmp_path)
     monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
     monkeypatch.setenv("MINIAGENT_PROVIDER", "gemini")
     monkeypatch.setenv("MINIAGENT_MODEL", "gemini-3.8-flash")
