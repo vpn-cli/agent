@@ -158,6 +158,41 @@ class GitGuard:
 
         return "".join(chunks)
 
+    def diff_numstat(self, paths: set[str], created: set[str]) -> list[tuple[str, int, int]]:
+        """Return (path, added_lines, deleted_lines) for tracked edits and created files."""
+        norm_created = {p.replace("\\", "/") for p in created}
+        norm_paths = {p.replace("\\", "/") for p in paths}
+        all_paths = norm_paths | norm_created
+        if not all_paths:
+            return []
+
+        tracked = sorted(p for p in norm_paths if p not in norm_created)
+        stats: dict[str, tuple[int, int]] = {}
+
+        if tracked:
+            res = self._git("diff", "--numstat", "--", *tracked)
+            for line in res.stdout.splitlines():
+                if not line.strip():
+                    continue
+                parts = line.split("\t", 2)
+                if len(parts) != 3:
+                    continue
+                added_s, deleted_s, raw_path = parts
+                added = int(added_s) if added_s.isdigit() else 0
+                deleted = int(deleted_s) if deleted_s.isdigit() else 0
+                rel_path = raw_path.strip().strip('"').replace("\\", "/")
+                stats[rel_path] = (added, deleted)
+
+        for rel_path in sorted(norm_created):
+            target = self.root / rel_path
+            if target.is_file():
+                text = target.read_text(encoding="utf-8", errors="replace")
+                stats[rel_path] = (len(text.splitlines()), 0)
+            else:
+                stats[rel_path] = (0, 0)
+
+        return [(p, *stats.get(p, (0, 0))) for p in sorted(all_paths)]
+
     def write_patch(self, diff: str, dest: Path) -> None:
         """Write a generated diff string to dest, creating parent directories if needed."""
         dest_path = Path(dest)

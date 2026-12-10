@@ -29,6 +29,8 @@ def test_preflight_on_sample_repo(tmp_path: Path) -> None:
     assert preflight.baseline is not None
     assert preflight.baseline.parsed is True
     assert preflight.baseline.failed == {"tests/test_stats.py::test_median_even"}
+    assert preflight.baseline_command is not None
+    assert preflight.baseline_command.origin == "harness"
 
     ctx = build_tool_context(preflight, cfg)
     assert "notes.txt" in ctx.protected_paths

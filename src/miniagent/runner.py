@@ -45,6 +45,7 @@ class CommandResult:
     timed_out: bool
     truncated: bool
     refused_reason: str | None
+    origin: str = "agent"
 
 
 def _normalize_token(token: str) -> str:

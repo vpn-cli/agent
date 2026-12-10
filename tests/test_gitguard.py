@@ -162,3 +162,22 @@ def test_disallowed_git_subcommands_raise(tmp_path: Path, subcmd: str) -> None:
     assert ALLOWED_GIT_SUBCOMMANDS == {"rev-parse", "status", "diff", "ls-files"}
     with pytest.raises(GitError):
         guard._git(subcmd)
+
+
+def test_diff_numstat_for_tracked_and_created_files(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    # Pre-existing user modification must not appear
+    (repo / "user_dirty.py").write_text("u = 999\n", encoding="utf-8")
+    # Tracked modification: replace 1 line with 2 lines
+    (repo / "tracked.py").write_text("x = 42\ny = 99\n", encoding="utf-8")
+    # Created file: 3 lines
+    (repo / "new_agent.py").write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
+
+    guard = GitGuard(repo)
+    numstat = guard.diff_numstat(paths={"tracked.py", "new_agent.py"}, created={"new_agent.py"})
+
+    assert numstat == [
+        ("new_agent.py", 3, 0),
+        ("tracked.py", 2, 1),
+    ]
+    assert guard.diff_numstat(set(), set()) == []

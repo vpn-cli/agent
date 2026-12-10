@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from miniagent.config import Config
 from miniagent.detect import ProjectInfo, detect
 from miniagent.gitguard import GitGuard, GitSnapshot
-from miniagent.runner import DEFAULT_ALLOWLIST, Runner
+from miniagent.runner import DEFAULT_ALLOWLIST, CommandResult, Runner
 from miniagent.testcompare import TestRun, from_command_result
 from miniagent.tools import ToolContext
 from miniagent.workspace import Workspace
@@ -25,6 +25,7 @@ class Preflight:
     project: ProjectInfo
     runner: Runner
     baseline: TestRun | None
+    baseline_command: CommandResult | None = None
 
 
 def run_preflight(repo_path: str | Path, cfg: Config) -> Preflight:
@@ -44,8 +45,10 @@ def run_preflight(repo_path: str | Path, cfg: Config) -> Preflight:
     runner = Runner(ws, cfg, allowlist=allowlist)
 
     baseline: TestRun | None = None
+    baseline_command: CommandResult | None = None
     if project.test_command:
-        baseline = from_command_result(runner.run(project.test_command))
+        baseline_command = replace(runner.run(project.test_command), origin="harness")
+        baseline = from_command_result(baseline_command)
 
     return Preflight(
         ws=ws,
@@ -54,6 +57,7 @@ def run_preflight(repo_path: str | Path, cfg: Config) -> Preflight:
         project=project,
         runner=runner,
         baseline=baseline,
+        baseline_command=baseline_command,
     )
 
 
