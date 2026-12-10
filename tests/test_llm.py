@@ -344,3 +344,48 @@ def test_fallback_is_sticky_across_subsequent_calls(monkeypatch: pytest.MonkeyPa
         ("groq-key", "openai/gpt-oss-120b"),
         ("groq-key", "openai/gpt-oss-120b"),
     ]
+
+
+def test_tool_choice_required_forwarded_and_400_falls_back_to_auto(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    seen_choices: list[str] = []
+
+    class FakeBadRequestError(Exception):
+        def __init__(self) -> None:
+            super().__init__("unsupported tool_choice")
+            self.status_code = 400
+
+    class FakeCompletions:
+        def create(self, **kwargs: Any) -> SimpleNamespace:
+            seen_choices.append(kwargs["tool_choice"])
+            if kwargs["tool_choice"] == "required":
+                raise FakeBadRequestError()
+            return _make_completion(content="ok")
+
+    def factory(api_key: str, base_url: str) -> SimpleNamespace:
+        return SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+
+    cfg = Config(provider="gemini", model="gemini-3.8-flash", api_key="gem-key")
+    client = LLMClient(cfg, client_factory=factory)
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "finish",
+                "description": "Finish",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+
+    with caplog.at_level("WARNING", logger="miniagent.llm"):
+        resp = client.chat(
+            [{"role": "user", "content": "done"}],
+            tools=tools,
+            tool_choice="required",
+        )
+
+    assert resp.text == "ok"
+    assert seen_choices == ["required", "auto"]
+    assert any("400" in rec.message and "auto" in rec.message for rec in caplog.records)

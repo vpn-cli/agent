@@ -37,8 +37,8 @@ EDIT_TOOLS: tuple[str, ...] = (
 )
 _LOCKED_BEFORE_PLAN: frozenset[str] = frozenset({"edit_file", "write_file", "finish"})
 _NUDGE_MESSAGE = (
-    "Continue by calling a tool. If you are done, call finish "
-    "(or submit_plan if you have not planned yet)."
+    "You replied with text. You must call a tool now. "
+    "If the work is complete, call the finish tool (as a function call, not as text)."
 )
 
 
@@ -368,6 +368,7 @@ class Agent:
         summary: str | None = None
         tool_calls_used = 0
         text_only_streak = 0
+        tool_choice = "auto"
         repair_rounds = 0
         stop_reason: str | None = None
         notes: list[str] = []
@@ -387,7 +388,7 @@ class Agent:
             schemas = tools.openai_schemas(allowed_names)
 
             try:
-                response = self.llm.chat(messages, schemas)
+                response = self.llm.chat(messages, schemas, tool_choice=tool_choice)
             except LLMError as exc:
                 error_msg = redact(str(exc), self.cfg)
                 self.logger.event("error", message=error_msg)
@@ -408,10 +409,12 @@ class Agent:
                 if text_only_streak >= 2:
                     stop_reason = "stalled"
                     break
+                tool_choice = "required"
                 messages.append({"role": "user", "content": _NUDGE_MESSAGE})
                 continue
 
             text_only_streak = 0
+            tool_choice = "auto"
             if response.text and response.text.strip():
                 self.logger.log_assistant_text(response.text)
 

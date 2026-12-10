@@ -159,14 +159,17 @@ class FakeLLM:
         self._index = 0
         self.received_messages: list[list[dict[str, Any]]] = []
         self.received_tools: list[list[dict[str, Any]] | None] = []
+        self.received_tool_choices: list[str] = []
 
     def chat(
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: str = "auto",
     ) -> LLMResponse:
         self.received_messages.append(copy.deepcopy(messages))
         self.received_tools.append(copy.deepcopy(tools))
+        self.received_tool_choices.append(tool_choice)
 
         if self._index >= len(self._responses):
             raise AssertionError(

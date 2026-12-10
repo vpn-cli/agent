@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -15,6 +16,8 @@ from miniagent.config import PROVIDERS, Config, redact
 BACKOFF_SECONDS = (1, 2, 4)
 TEMPERATURE = 0.2
 MAX_ERROR_CHARS = 300
+
+logger = logging.getLogger(__name__)
 
 
 class LLMError(Exception):
@@ -44,12 +47,25 @@ class LLMResponse:
     assistant_message: dict[str, Any] = field(default_factory=dict)
 
 
+def _status_code(exc: Exception) -> int | None:
+    """Return an integer HTTP status code from an exception or its response, if present."""
+    status_code = getattr(exc, "status_code", None)
+    if isinstance(status_code, int):
+        return status_code
+    response = getattr(exc, "response", None)
+    if response is not None:
+        resp_code = getattr(response, "status_code", None)
+        if isinstance(resp_code, int):
+            return resp_code
+    return None
+
+
 def _is_retryable(exc: Exception) -> bool:
     """Return True for rate limits (429), timeouts, and 5xx server errors."""
     if isinstance(exc, (RateLimitError, APITimeoutError, TimeoutError)):
         return True
-    status_code = getattr(exc, "status_code", None)
-    if isinstance(status_code, int) and (status_code == 429 or status_code >= 500):
+    status_code = _status_code(exc)
+    if status_code is not None and (status_code == 429 or status_code >= 500):
         return True
     return False
 
@@ -226,6 +242,7 @@ class LLMClient:
         api_key: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
+        tool_choice: str = "auto",
     ) -> LLMResponse:
         base_url = PROVIDERS[provider]["base_url"]
         client = self._client_factory(api_key, base_url)
@@ -237,7 +254,7 @@ class LLMClient:
         }
         if tools:
             kwargs["tools"] = tools
-            kwargs["tool_choice"] = "auto"
+            kwargs["tool_choice"] = tool_choice
 
         response = client.chat.completions.create(**kwargs)
         message = response.choices[0].message
@@ -256,6 +273,41 @@ class LLMClient:
             assistant_message=assistant_message,
         )
 
+    def _call_with_tool_choice_fallback(
+        self,
+        provider: str,
+        model: str,
+        api_key: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        tool_choice: str = "auto",
+    ) -> LLMResponse:
+        try:
+            return self._call_once(
+                provider,
+                model,
+                api_key,
+                messages,
+                tools,
+                tool_choice=tool_choice,
+            )
+        except Exception as exc:
+            if tools and tool_choice != "auto" and _status_code(exc) == 400:
+                logger.warning(
+                    "Provider %s rejected tool_choice=%r with HTTP 400; retrying with 'auto'.",
+                    provider,
+                    tool_choice,
+                )
+                return self._call_once(
+                    provider,
+                    model,
+                    api_key,
+                    messages,
+                    tools,
+                    tool_choice="auto",
+                )
+            raise
+
     def _safe_error_message(self, prefix: str, exc: Exception) -> str:
         detail = _format_provider_error(exc, self.cfg)
         return f"{prefix}: {detail}"
@@ -264,12 +316,15 @@ class LLMClient:
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: str = "auto",
     ) -> LLMResponse:
         """Send chat messages to the active provider with retry and sticky fallback.
 
         Retries up to 3 times (1s, 2s, 4s) on 429, timeout, or 5xx errors.
         Falls back once to the configured fallback provider if retries fail,
         and stays on that fallback provider for the remainder of the run.
+        If a provider rejects a non-'auto' tool_choice with HTTP 400, retries
+        that single request with tool_choice='auto'.
         """
         last_exc: Exception | None = None
         provider = self._active_provider
@@ -278,12 +333,13 @@ class LLMClient:
 
         for attempt in range(len(BACKOFF_SECONDS) + 1):
             try:
-                return self._call_once(
+                return self._call_with_tool_choice_fallback(
                     provider,
                     model,
                     api_key,
                     messages,
                     tools,
+                    tool_choice=tool_choice,
                 )
             except Exception as exc:
                 if not _is_retryable(exc):
@@ -303,12 +359,13 @@ class LLMClient:
             and self.cfg.fallback_api_key
         ):
             try:
-                resp = self._call_once(
+                resp = self._call_with_tool_choice_fallback(
                     self.cfg.fallback_provider,
                     self.cfg.fallback_model,
                     self.cfg.fallback_api_key,
                     messages,
                     tools,
+                    tool_choice=tool_choice,
                 )
             except Exception as fb_exc:
                 raise LLMError(

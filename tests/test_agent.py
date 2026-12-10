@@ -264,9 +264,14 @@ def test_two_text_only_replies_cause_stalled(tmp_path: Path) -> None:
     assert result.stop_reason == "stalled"
     assert result.status == "NO_CHANGE"
     assert result.tool_calls_used == 0
-    # First reply triggered nudge message
+    # First reply triggered nudge message and forced tool_choice="required"
     nudge_msgs = [m for m in fake_llm.received_messages[1] if m.get("role") == "user"]
-    assert any("Continue by calling a tool" in m["content"] for m in nudge_msgs)
+    assert any(
+        "You replied with text. You must call a tool now." in m["content"]
+        and "call the finish tool" in m["content"]
+        for m in nudge_msgs
+    )
+    assert fake_llm.received_tool_choices == ["auto", "required"]
 
 
 def test_bad_json_tool_call_returns_error_and_continues(tmp_path: Path) -> None:
@@ -840,3 +845,42 @@ def test_decide_status_table(
     )
     assert status == expected_status
     assert reason
+
+
+def test_text_only_reply_uses_tool_choice_required_and_finishes(tmp_path: Path) -> None:
+    repo, cfg, preflight, logger = _setup_agent_env(tmp_path)
+
+    fake_llm = FakeLLM(
+        [
+            make_tool_response(
+                "submit_plan",
+                {
+                    "summary": "Fix divide",
+                    "files_to_change": ["mathutils/calc.py"],
+                    "steps": ["Guard against zero"],
+                    "assumptions": [],
+                    "check_command": "python -m pytest -q",
+                },
+                call_id="c1",
+            ),
+            make_text_response("I will edit calc.py now."),
+            make_tool_response(
+                "edit_file",
+                {
+                    "path": "mathutils/calc.py",
+                    "old_text": "return a / b",
+                    "new_text": "if b == 0:\n        raise ValueError('zero')\n    return a / b",
+                },
+                call_id="c2",
+            ),
+            # Model writes finish as text first, then gets tool_choice="required"
+            make_text_response('{"summary": "Fixed divide"}'),
+            make_tool_response("finish", {"summary": "Fixed divide."}, call_id="c3"),
+        ]
+    )
+
+    result = Agent(cfg, preflight, fake_llm, logger, interactive=False).run("Fix divide")
+
+    assert result.status == "VERIFIED"
+    assert result.stop_reason == "finished"
+    assert fake_llm.received_tool_choices == ["auto", "auto", "required", "auto", "required"]
