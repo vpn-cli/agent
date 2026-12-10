@@ -192,3 +192,155 @@ def test_api_error_includes_status_body_message_truncated_and_redacted() -> None
     detail = err_text.split("LLM request failed (gemini): ", 1)[1]
     assert len(detail) == 300
     assert detail.endswith("...")
+
+
+def test_gemini_thought_signature_preserved_and_sent_back_unchanged() -> None:
+    recorded_messages: list[list[dict[str, Any]]] = []
+
+    class FakeToolCallObj:
+        def __init__(self) -> None:
+            self.id = "call_sig_1"
+            self.type = "function"
+            self.function = SimpleNamespace(name="list_files", arguments='{"path": "."}')
+            self.extra_content = {"google": {"thought_signature": "sig-12345"}}
+
+        def model_dump(self, exclude_none: bool = False) -> dict[str, Any]:
+            return {
+                "id": self.id,
+                "type": self.type,
+                "function": {"name": self.function.name, "arguments": self.function.arguments},
+                "extra_content": self.extra_content,
+            }
+
+    class FakeMessageObj:
+        def __init__(self, content: str | None, tool_calls: list[Any] | None) -> None:
+            self.role = "assistant"
+            self.content = content
+            self.tool_calls = tool_calls
+
+        def model_dump(self, exclude_none: bool = False) -> dict[str, Any]:
+            data: dict[str, Any] = {"role": self.role}
+            if not exclude_none or self.content is not None:
+                data["content"] = self.content
+            if self.tool_calls is not None:
+                data["tool_calls"] = [tc.model_dump(exclude_none=exclude_none) for tc in self.tool_calls]
+            return data
+
+    class FakeCompletions:
+        def __init__(self) -> None:
+            self.turn = 0
+
+        def create(self, **kwargs: Any) -> SimpleNamespace:
+            recorded_messages.append(kwargs["messages"])
+            self.turn += 1
+            if self.turn == 1:
+                msg = FakeMessageObj(content=None, tool_calls=[FakeToolCallObj()])
+            else:
+                msg = FakeMessageObj(content="done", tool_calls=None)
+            return SimpleNamespace(choices=[SimpleNamespace(message=msg)], usage=None)
+
+    completions = FakeCompletions()
+
+    def factory(api_key: str, base_url: str) -> SimpleNamespace:
+        return SimpleNamespace(chat=SimpleNamespace(completions=completions))
+
+    cfg = Config(provider="gemini", model="gemini-3.8-flash", api_key="gem-key")
+    client = LLMClient(cfg, client_factory=factory)
+
+    history: list[dict[str, Any]] = [{"role": "user", "content": "explore"}]
+    resp1 = client.chat(history)
+    assert resp1.assistant_message["tool_calls"][0]["extra_content"] == {
+        "google": {"thought_signature": "sig-12345"}
+    }
+
+    history.append(resp1.assistant_message)
+    history.append({"role": "tool", "tool_call_id": "call_sig_1", "content": "./\nREADME.md"})
+    resp2 = client.chat(history)
+
+    assert resp2.text == "done"
+    sent_assistant = recorded_messages[1][1]
+    assert sent_assistant == resp1.assistant_message
+    assert sent_assistant["tool_calls"][0]["extra_content"] == {
+        "google": {"thought_signature": "sig-12345"}
+    }
+
+
+def test_extra_content_stripped_for_groq_without_mutating_history() -> None:
+    recorded_messages: list[list[dict[str, Any]]] = []
+
+    class FakeCompletions:
+        def create(self, **kwargs: Any) -> SimpleNamespace:
+            recorded_messages.append(kwargs["messages"])
+            return _make_completion(content="ok")
+
+    def factory(api_key: str, base_url: str) -> SimpleNamespace:
+        return SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+
+    cfg = Config(provider="groq", model="openai/gpt-oss-120b", api_key="groq-key")
+    client = LLMClient(cfg, client_factory=factory)
+
+    history: list[dict[str, Any]] = [
+        {"role": "user", "content": "hi"},
+        {
+            "role": "assistant",
+            "extra_content": {"google": {"thought": "hidden"}},
+            "tool_calls": [
+                {
+                    "id": "tc1",
+                    "type": "function",
+                    "function": {"name": "list_files", "arguments": "{}"},
+                    "extra_content": {"google": {"thought_signature": "sig-xyz"}},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "tc1", "content": "ok"},
+    ]
+
+    client.chat(history)
+
+    sent_assistant = recorded_messages[0][1]
+    assert "extra_content" not in sent_assistant
+    assert "extra_content" not in sent_assistant["tool_calls"][0]
+    # Original history must remain untouched
+    assert "extra_content" in history[1]
+    assert "extra_content" in history[1]["tool_calls"][0]
+
+
+def test_fallback_is_sticky_across_subsequent_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("miniagent.llm.time.sleep", lambda s: None)
+    call_log: list[tuple[str, str]] = []
+
+    def factory(api_key: str, base_url: str) -> SimpleNamespace:
+        class FakeCompletions:
+            def create(self, **kwargs: Any) -> SimpleNamespace:
+                call_log.append((api_key, kwargs["model"]))
+                if api_key == "gem-key":
+                    raise FakeRateLimitError("429")
+                return _make_completion(content="from-groq")
+
+        return SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+
+    cfg = Config(
+        provider="gemini",
+        model="gemini-3.8-flash",
+        api_key="gem-key",
+        fallback_provider="groq",
+        fallback_model="openai/gpt-oss-120b",
+        fallback_api_key="groq-key",
+    )
+    client = LLMClient(cfg, client_factory=factory)
+
+    resp1 = client.chat([{"role": "user", "content": "first"}])
+    resp2 = client.chat([{"role": "user", "content": "second"}])
+
+    assert resp1.provider == "groq"
+    assert resp2.provider == "groq"
+    # First call: 4 Gemini attempts + 1 Groq fallback; second call: straight to Groq
+    assert call_log == [
+        ("gem-key", "gemini-3.8-flash"),
+        ("gem-key", "gemini-3.8-flash"),
+        ("gem-key", "gemini-3.8-flash"),
+        ("gem-key", "gemini-3.8-flash"),
+        ("groq-key", "openai/gpt-oss-120b"),
+        ("groq-key", "openai/gpt-oss-120b"),
+    ]

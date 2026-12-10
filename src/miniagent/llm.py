@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from openai import APITimeoutError, OpenAI, RateLimitError
@@ -40,6 +41,7 @@ class LLMResponse:
     provider: str
     model: str
     usage: dict[str, int] | None = None
+    assistant_message: dict[str, Any] = field(default_factory=dict)
 
 
 def _is_retryable(exc: Exception) -> bool:
@@ -143,6 +145,60 @@ def _format_provider_error(exc: Exception, cfg: Config) -> str:
     return redacted
 
 
+def _dump_assistant_message(message: Any) -> dict[str, Any]:
+    """Serialize an SDK message via model_dump(exclude_none=True), keeping extra fields."""
+    if hasattr(message, "model_dump") and callable(message.model_dump):
+        dumped = message.model_dump(exclude_none=True)
+        if isinstance(dumped, dict):
+            dumped.setdefault("role", "assistant")
+            return dumped
+
+    msg: dict[str, Any] = {"role": getattr(message, "role", "assistant")}
+    content = getattr(message, "content", None)
+    if content is not None:
+        msg["content"] = content
+    extra = getattr(message, "extra_content", None)
+    if extra is not None:
+        msg["extra_content"] = extra
+    raw_calls = getattr(message, "tool_calls", None)
+    if raw_calls:
+        calls_out: list[dict[str, Any]] = []
+        for tc in raw_calls:
+            if hasattr(tc, "model_dump") and callable(tc.model_dump):
+                calls_out.append(tc.model_dump(exclude_none=True))
+            else:
+                tc_dict: dict[str, Any] = {
+                    "id": tc.id,
+                    "type": getattr(tc, "type", "function"),
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,
+                    },
+                }
+                tc_extra = getattr(tc, "extra_content", None)
+                if tc_extra is not None:
+                    tc_dict["extra_content"] = tc_extra
+                calls_out.append(tc_dict)
+        msg["tool_calls"] = calls_out
+    return msg
+
+
+def _prepare_messages(provider: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return messages prepared for provider, stripping extra_content if not Gemini."""
+    if provider == "gemini":
+        return messages
+    copied = copy.deepcopy(messages)
+    for msg in copied:
+        if isinstance(msg, dict):
+            msg.pop("extra_content", None)
+            tool_calls = msg.get("tool_calls")
+            if isinstance(tool_calls, list):
+                for tc in tool_calls:
+                    if isinstance(tc, dict):
+                        tc.pop("extra_content", None)
+    return copied
+
+
 class LLMClient:
     """Single OpenAI-compatible client adapter for Gemini and Groq providers."""
 
@@ -154,6 +210,10 @@ class LLMClient:
         """Initialize the client with configuration and an optional client factory."""
         self.cfg = cfg
         self._client_factory = client_factory or self._default_client_factory
+        self._active_provider = cfg.provider
+        self._active_model = cfg.model
+        self._active_api_key = cfg.api_key
+        self._using_fallback = False
 
     @staticmethod
     def _default_client_factory(api_key: str, base_url: str) -> Any:
@@ -169,9 +229,10 @@ class LLMClient:
     ) -> LLMResponse:
         base_url = PROVIDERS[provider]["base_url"]
         client = self._client_factory(api_key, base_url)
+        prepared_messages = _prepare_messages(provider, messages)
         kwargs: dict[str, Any] = {
             "model": model,
-            "messages": messages,
+            "messages": prepared_messages,
             "temperature": TEMPERATURE,
         }
         if tools:
@@ -180,6 +241,7 @@ class LLMClient:
 
         response = client.chat.completions.create(**kwargs)
         message = response.choices[0].message
+        assistant_message = _dump_assistant_message(message)
         text = getattr(message, "content", None)
         raw_calls = getattr(message, "tool_calls", None) or []
         tool_calls = [_parse_tool_call(tc) for tc in raw_calls]
@@ -191,6 +253,7 @@ class LLMClient:
             provider=provider,
             model=model,
             usage=usage,
+            assistant_message=assistant_message,
         )
 
     def _safe_error_message(self, prefix: str, exc: Exception) -> str:
@@ -202,18 +265,23 @@ class LLMClient:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
     ) -> LLMResponse:
-        """Send chat messages to the configured provider with retry and fallback.
+        """Send chat messages to the active provider with retry and sticky fallback.
 
         Retries up to 3 times (1s, 2s, 4s) on 429, timeout, or 5xx errors.
-        Falls back once to the configured fallback provider if retries fail.
+        Falls back once to the configured fallback provider if retries fail,
+        and stays on that fallback provider for the remainder of the run.
         """
         last_exc: Exception | None = None
+        provider = self._active_provider
+        model = self._active_model
+        api_key = self._active_api_key
+
         for attempt in range(len(BACKOFF_SECONDS) + 1):
             try:
                 return self._call_once(
-                    self.cfg.provider,
-                    self.cfg.model,
-                    self.cfg.api_key,
+                    provider,
+                    model,
+                    api_key,
                     messages,
                     tools,
                 )
@@ -221,7 +289,7 @@ class LLMClient:
                 if not _is_retryable(exc):
                     raise LLMError(
                         self._safe_error_message(
-                            f"LLM request failed ({self.cfg.provider})", exc
+                            f"LLM request failed ({provider})", exc
                         )
                     ) from exc
                 last_exc = exc
@@ -229,12 +297,13 @@ class LLMClient:
                     time.sleep(BACKOFF_SECONDS[attempt])
 
         if (
-            self.cfg.fallback_provider
+            not self._using_fallback
+            and self.cfg.fallback_provider
             and self.cfg.fallback_model
             and self.cfg.fallback_api_key
         ):
             try:
-                return self._call_once(
+                resp = self._call_once(
                     self.cfg.fallback_provider,
                     self.cfg.fallback_model,
                     self.cfg.fallback_api_key,
@@ -244,14 +313,20 @@ class LLMClient:
             except Exception as fb_exc:
                 raise LLMError(
                     self._safe_error_message(
-                        f"Primary ({self.cfg.provider}) and fallback ({self.cfg.fallback_provider}) failed",
+                        f"Primary ({provider}) and fallback ({self.cfg.fallback_provider}) failed",
                         fb_exc,
                     )
                 ) from fb_exc
 
+            self._active_provider = self.cfg.fallback_provider
+            self._active_model = self.cfg.fallback_model
+            self._active_api_key = self.cfg.fallback_api_key
+            self._using_fallback = True
+            return resp
+
         assert last_exc is not None
         raise LLMError(
             self._safe_error_message(
-                f"LLM request failed after retries ({self.cfg.provider})", last_exc
+                f"LLM request failed after retries ({provider})", last_exc
             )
         ) from last_exc
