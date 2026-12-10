@@ -94,3 +94,53 @@ def test_redact_hides_primary_and_fallback_keys() -> None:
     )
     msg = "failed with key=super-secret-gemini-key and fallback=super-secret-groq-key"
     assert redact(msg, cfg) == "failed with key=*** and fallback=***"
+
+
+def test_provider_groq_ignores_mismatched_env_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("MINIAGENT_PROVIDER", "gemini")
+    monkeypatch.setenv("MINIAGENT_MODEL", "gemini-3.8-flash")
+    monkeypatch.setenv("MINIAGENT_FALLBACK_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-secret")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-secret")
+
+    cfg = load_config(provider="groq")
+
+    assert cfg.provider == "groq"
+    assert cfg.model == DEFAULT_GROQ_MODEL
+    assert cfg.fallback_provider == "gemini"
+    assert cfg.fallback_model == DEFAULT_GEMINI_MODEL
+
+
+def test_provider_matching_env_provider_uses_env_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("MINIAGENT_PROVIDER", "groq")
+    monkeypatch.setenv("MINIAGENT_MODEL", "llama-3.3-70b-versatile")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-secret")
+
+    cfg = load_config(provider="groq")
+
+    assert cfg.provider == "groq"
+    assert cfg.model == "llama-3.3-70b-versatile"
+
+
+def test_fallback_always_uses_own_default_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("MINIAGENT_PROVIDER", "gemini")
+    monkeypatch.setenv("MINIAGENT_MODEL", "custom-gemini-model")
+    monkeypatch.setenv("MINIAGENT_FALLBACK_PROVIDER", "groq")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-secret")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-secret")
+
+    cfg = load_config(provider="gemini", model="cli-gemini-model")
+
+    assert cfg.provider == "gemini"
+    assert cfg.model == "cli-gemini-model"
+    assert cfg.fallback_provider == "groq"
+    assert cfg.fallback_model == DEFAULT_GROQ_MODEL

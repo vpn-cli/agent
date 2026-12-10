@@ -10,7 +10,14 @@ from typing import Sequence
 
 from rich.console import Console
 
-from miniagent.config import PROVIDERS, Config, ConfigError, load_config, redact
+from miniagent.config import (
+    PROVIDERS,
+    Config,
+    ConfigError,
+    load_config,
+    redact,
+    resolve_model,
+)
 from miniagent.llm import LLMClient, LLMError
 
 
@@ -86,11 +93,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         effective_model = cfg.model
         default_max_steps = cfg.max_tool_calls
     except ConfigError:
-        effective_provider = (args.provider or os.getenv("MINIAGENT_PROVIDER") or "gemini").strip()
-        preset = PROVIDERS.get(effective_provider, {})
+        effective_provider = (
+            args.provider or os.getenv("MINIAGENT_PROVIDER") or "gemini"
+        ).strip().lower()
         effective_model = (
-            args.model or os.getenv("MINIAGENT_MODEL") or preset.get("default_model", "")
-        ).strip()
+            resolve_model(effective_provider, args.model)
+            if effective_provider in PROVIDERS
+            else (args.model or "").strip()
+        )
         default_max_steps = Config.max_tool_calls
 
     max_steps = args.max_steps if args.max_steps is not None else default_max_steps

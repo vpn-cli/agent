@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"  # verify the current model id in Google AI Studio
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"  # verify the current model id in Google AI Studio
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 
 PROVIDERS: dict[str, dict[str, str]] = {
@@ -44,12 +44,24 @@ class Config:
     max_output_chars: int = 8000
 
 
+def resolve_model(provider: str, model: str | None = None) -> str:
+    """Resolve the model for a provider: CLI --model, matching env model, or default."""
+    if model and model.strip():
+        return model.strip()
+    env_provider = (os.getenv("MINIAGENT_PROVIDER") or "gemini").strip().lower()
+    env_model = (os.getenv("MINIAGENT_MODEL") or "").strip()
+    if env_model and provider == env_provider:
+        return env_model
+    return PROVIDERS[provider]["default_model"]
+
+
 def load_config(provider: str | None = None, model: str | None = None) -> Config:
     """Load configuration from .env, environment variables, and CLI overrides.
 
     CLI arguments take precedence over environment variables. Raises
     ConfigError if the chosen provider is unknown or its API key is missing.
-    A fallback provider is enabled only when its API key is present.
+    A fallback provider is enabled only when its API key is present, and always
+    uses its own default model.
     """
     load_dotenv()
 
@@ -67,7 +79,7 @@ def load_config(provider: str | None = None, model: str | None = None) -> Config
             f"please set {key_env} in your environment or .env file."
         )
 
-    chosen_model = (model or os.getenv("MINIAGENT_MODEL") or preset["default_model"]).strip()
+    chosen_model = resolve_model(chosen_provider, model)
 
     fallback_provider: str | None = None
     fallback_model: str | None = None
