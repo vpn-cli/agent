@@ -70,21 +70,76 @@ def test_ping_success(
     assert "pong" in captured.out
 
 
-def test_non_ping_prints_placeholder(
+def test_non_ping_runs_agent_and_prints_summary(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _init_git_repo(tmp_path)
-    monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    from scripts.make_sample_repo import make_sample_repo
+    from tests.fakes import FakeLLM, make_tool_response
 
-    code = main(["--repo", str(tmp_path), "--task", "fix median bug"])
+    repo = tmp_path / "repo"
+    make_sample_repo(repo)
+    run_dir = tmp_path / "runs" / "r1"
+
+    monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("miniagent.cli.default_run_dir", lambda: run_dir)
+
+    fake_llm = FakeLLM(
+        [
+            make_tool_response(
+                "submit_plan",
+                {
+                    "summary": "No-op check",
+                    "files_to_change": [],
+                    "steps": ["Finish"],
+                    "assumptions": [],
+                    "check_command": "python -m pytest -q",
+                },
+                call_id="c1",
+            ),
+            make_tool_response("finish", {"summary": "Checked."}, call_id="c2"),
+        ]
+    )
+    monkeypatch.setattr("miniagent.cli.LLMClient", lambda _cfg: fake_llm)
+
+    code = main(["--repo", str(repo), "--task", "check repo", "--max-steps", "5"])
     captured = capsys.readouterr()
 
     assert code == 0
     assert "working tree clean" in captured.out
-    assert "Agent loop not implemented yet (Phase 4)" in captured.out
+    assert "Max steps: 5" in captured.out
+    assert "Status: finished" in captured.out
+    assert "Tool calls used: 2/5" in captured.out
+    assert "Verification: no_new_failures" in captured.out
+    assert (run_dir / "log.jsonl").is_file()
+
+
+def test_non_ping_stalled_returns_exit_code_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from scripts.make_sample_repo import make_sample_repo
+    from tests.fakes import FakeLLM, make_text_response
+
+    repo = tmp_path / "repo"
+    make_sample_repo(repo)
+    run_dir = tmp_path / "runs" / "r2"
+
+    monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("miniagent.cli.default_run_dir", lambda: run_dir)
+
+    fake_llm = FakeLLM([make_text_response("one"), make_text_response("two")])
+    monkeypatch.setattr("miniagent.cli.LLMClient", lambda _cfg: fake_llm)
+
+    code = main(["--repo", str(repo), "--task", "stall"])
+    captured = capsys.readouterr()
+
+    assert code == 1
+    assert "Status: stalled" in captured.out
 
 
 def test_non_git_repo_exits_with_code_2(
@@ -93,6 +148,7 @@ def test_non_git_repo_exits_with_code_2(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     code = main(["--repo", str(tmp_path), "--task", "fix bug"])
     captured = capsys.readouterr()
 
@@ -145,13 +201,46 @@ def test_cli_non_ping_provider_groq_ignores_mismatched_env_model(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _init_git_repo(tmp_path)
+    from scripts.make_sample_repo import make_sample_repo
+    from tests.fakes import FakeLLM, make_tool_response
+
+    repo = tmp_path / "repo"
+    make_sample_repo(repo)
+    run_dir = tmp_path / "runs" / "r_groq"
+
     monkeypatch.setattr("miniagent.config.load_dotenv", lambda: None)
     monkeypatch.setenv("MINIAGENT_PROVIDER", "gemini")
     monkeypatch.setenv("MINIAGENT_MODEL", "gemini-3.8-flash")
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setenv("GROQ_API_KEY", "groq-key")
+    monkeypatch.setattr("miniagent.cli.default_run_dir", lambda: run_dir)
 
-    code = main(["--repo", str(tmp_path), "--task", "fix bug", "--provider", "groq"])
+    fake_llm = FakeLLM(
+        [
+            make_tool_response(
+                "submit_plan",
+                {
+                    "summary": "Check",
+                    "files_to_change": [],
+                    "steps": ["Finish"],
+                    "assumptions": [],
+                    "check_command": "python -m pytest -q",
+                },
+                call_id="c1",
+                provider="groq",
+                model=DEFAULT_GROQ_MODEL,
+            ),
+            make_tool_response(
+                "finish",
+                {"summary": "Done"},
+                call_id="c2",
+                provider="groq",
+                model=DEFAULT_GROQ_MODEL,
+            ),
+        ]
+    )
+    monkeypatch.setattr("miniagent.cli.LLMClient", lambda _cfg: fake_llm)
+
+    code = main(["--repo", str(repo), "--task", "fix bug", "--provider", "groq"])
     captured = capsys.readouterr()
 
     assert code == 0
