@@ -63,7 +63,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for miniagent."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    console = Console()
+    console = Console(record=True)
 
     repo_path = Path(args.repo)
     if not repo_path.exists() or not repo_path.is_dir():
@@ -132,6 +132,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if report_path.is_file():
         console.print("")
         console.print(Markdown(report_path.read_text(encoding="utf-8")))
+    logger.save_console()
 
     exit_codes = {
         "VERIFIED": 0,

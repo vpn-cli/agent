@@ -90,8 +90,10 @@ def _matches_glob(rel_path: str, file_name: str, pattern: str) -> bool:
     return fnmatch.fnmatch(file_name, norm_pattern)
 
 
-def list_files(ctx: ToolContext, path: str = ".", max_depth: int = 3) -> ToolResult:
+def list_files(ctx: ToolContext, path: str | None = ".", max_depth: int = 3) -> ToolResult:
     """Return an indented directory tree inside the workspace, skipping ignored dirs."""
+    if path is None or (isinstance(path, str) and not path.strip()):
+        path = "."
     try:
         target = ctx.ws.resolve(path)
     except WorkspaceError as exc:
@@ -153,12 +155,14 @@ def list_files(ctx: ToolContext, path: str = ".", max_depth: int = 3) -> ToolRes
 def search(
     ctx: ToolContext,
     pattern: str,
-    path: str = ".",
+    path: str | None = ".",
     glob: str | None = None,
     ignore_case: bool = True,
     max_results: int = 50,
 ) -> ToolResult:
     """Search text files in the workspace using a Python regular expression."""
+    if path is None or (isinstance(path, str) and not path.strip()):
+        path = "."
     flags = re.IGNORECASE if ignore_case else 0
     try:
         regex = re.compile(pattern, flags)

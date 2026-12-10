@@ -29,9 +29,13 @@ def make_sample_repo(dest: Path) -> None:
         ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc"),
     )
 
-    subprocess.run(["git", "init"], cwd=dest, check=True)
-    subprocess.run(["git", "add", "-A"], cwd=dest, check=True)
-    subprocess.run(["git", "commit", "-m", "initial"], cwd=dest, check=True)
+    subprocess.run(["git", "-c", "core.autocrlf=false", "init", "-q"], cwd=dest, check=True)
+    subprocess.run(["git", "-c", "core.autocrlf=false", "add", "-A"], cwd=dest, check=True)
+    subprocess.run(
+        ["git", "-c", "core.autocrlf=false", "commit", "-q", "-m", "initial"],
+        cwd=dest,
+        check=True,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

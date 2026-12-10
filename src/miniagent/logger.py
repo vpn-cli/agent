@@ -86,7 +86,7 @@ class RunLogger:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = self.run_dir / "log.jsonl"
         self.cfg = cfg
-        self.console = console or Console()
+        self.console = console or Console(record=True)
 
     def event(self, kind: str, **data: Any) -> None:
         """Append a single redacted JSONL event line to log.jsonl."""
@@ -344,6 +344,18 @@ class RunLogger:
             )
         )
 
+    def save_console(self) -> Path | None:
+        """Save recorded console output to run_dir/console.txt when recording is enabled."""
+        if not getattr(self.console, "record", False):
+            return None
+        dest = self.run_dir / "console.txt"
+        self.console.save_text(str(dest), clear=False)
+        raw = dest.read_text(encoding="utf-8")
+        safe = redact(raw, self.cfg)
+        if safe != raw:
+            dest.write_text(safe, encoding="utf-8")
+        return dest
+
     def log_run_end(
         self,
         status: str,
@@ -373,3 +385,4 @@ class RunLogger:
             notes=notes,
             error=error,
         )
+        self.save_console()

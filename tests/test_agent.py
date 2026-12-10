@@ -1036,3 +1036,41 @@ def test_decide_status_missing_tests_returns_unverified() -> None:
     )
     assert status == "UNVERIFIED"
     assert reason == "1 test(s) from the baseline no longer run: tests/test_stats.py::test_median_even"
+
+
+def test_submit_plan_strips_leading_step_numbering(tmp_path: Path) -> None:
+    repo, cfg, preflight, logger = _setup_agent_env(tmp_path)
+    fake_llm = FakeLLM(
+        [
+            make_tool_response(
+                "submit_plan",
+                {
+                    "summary": "Clean plan steps",
+                    "files_to_change": [],
+                    "steps": [
+                        "1. First step",
+                        "2) Second step",
+                        "Step 3: Third step",
+                        "1. 1. Double numbered",
+                    ],
+                    "assumptions": [],
+                    "check_command": "python -m pytest -q",
+                },
+                call_id="c1",
+            ),
+            make_tool_response("finish", {"summary": "Done"}, call_id="c2"),
+        ]
+    )
+
+    result = Agent(cfg, preflight, fake_llm, logger, interactive=False).run("Check")
+    assert result.plan is not None
+    assert result.plan["steps"] == [
+        "First step",
+        "Second step",
+        "Third step",
+        "Double numbered",
+    ]
+    summary_text = (logger.run_dir / "summary.md").read_text(encoding="utf-8")
+    assert "1. First step" in summary_text
+    assert "1. 1." not in summary_text
+    assert (logger.run_dir / "console.txt").is_file()

@@ -114,6 +114,10 @@ def test_non_ping_runs_agent_and_prints_summary(
     assert "Verification: no_new_failures" in captured.out
     assert (run_dir / "log.jsonl").is_file()
     assert (run_dir / "summary.md").is_file()
+    assert (run_dir / "console.txt").is_file()
+    console_text = (run_dir / "console.txt").read_text(encoding="utf-8")
+    assert "Task:" in console_text
+    assert "NO_CHANGE" in console_text
 
 
 def test_non_ping_stalled_returns_exit_code_3(

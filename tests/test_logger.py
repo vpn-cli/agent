@@ -117,3 +117,26 @@ def test_logger_logs_repair_round_and_verification_round(tmp_path: Path) -> None
     assert events[0]["data"]["round"] == 1
     assert events[1]["kind"] == "repair_round"
     assert events[1]["data"]["round"] == 1
+
+
+def test_logger_default_console_saves_redacted_console_txt(tmp_path: Path) -> None:
+    cfg = Config(provider="gemini", model="gemini-3.8-flash", api_key="secret-console-key")
+    run_dir = tmp_path / "run_console"
+    logger = RunLogger(run_dir, cfg)
+    assert logger.console.record is True
+
+    logger.log_assistant_text("Using key secret-console-key")
+    logger.log_run_end(
+        status="NO_CHANGE",
+        tool_calls_used=0,
+        changed_files=set(),
+        created_files=set(),
+        patch_path=None,
+        notes=[],
+    )
+
+    console_path = run_dir / "console.txt"
+    assert console_path.is_file()
+    text = console_path.read_text(encoding="utf-8")
+    assert "Using key ***" in text
+    assert "secret-console-key" not in text

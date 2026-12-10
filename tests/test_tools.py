@@ -49,6 +49,14 @@ def test_list_files_skips_git_and_pycache(tmp_path: Path) -> None:
     assert "mathutils/" in res.content
     assert "calc.py" in res.content
 
+    empty_res = list_files(ctx, path="")
+    assert empty_res.ok is True
+    assert "mathutils/" in empty_res.content
+
+    none_res = list_files(ctx, path=None)
+    assert none_res.ok is True
+    assert "mathutils/" in none_res.content
+
 
 def test_search_finds_def_divide_and_handles_invalid_regex(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
@@ -59,6 +67,10 @@ def test_search_finds_def_divide_and_handles_invalid_regex(tmp_path: Path) -> No
     assert res.ok is True
     assert "mathutils/calc.py:" in res.content
     assert "def divide" in res.content
+
+    empty_search = search(ctx, "def divide", path="")
+    assert empty_search.ok is True
+    assert "mathutils/calc.py:" in empty_search.content
 
     bad = search(ctx, "[unclosed")
     assert bad.ok is False

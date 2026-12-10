@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -296,6 +297,22 @@ def _find_protected_in_plan(
     return conflicts
 
 
+_STEP_NUMBER_RE = re.compile(
+    r"^\s*(?:step\s+\d+\s*[:.)\-]?\s*|\d+\s*[.):]\s*|\d+\s*-\s+)",
+    re.IGNORECASE,
+)
+
+
+def _strip_step_numbering(step: str) -> str:
+    """Strip leading numbering like '1.', '1)', or 'Step 1:' from a plan step."""
+    cleaned = step.strip()
+    while True:
+        updated = _STEP_NUMBER_RE.sub("", cleaned, count=1).strip()
+        if updated == cleaned:
+            return cleaned
+        cleaned = updated
+
+
 class Agent:
     """Executes the explore-plan-edit loop for a single coding task."""
 
@@ -335,7 +352,14 @@ class Agent:
         steps = args.get("steps")
         if not isinstance(summary, str) or not summary.strip():
             return False, "Plan rejected: summary must be a non-empty string.", None
-        if not isinstance(steps, list) or not any(isinstance(s, str) and s.strip() for s in steps):
+        if not isinstance(steps, list):
+            return False, "Plan rejected: steps must be a non-empty list.", None
+        cleaned_steps = [
+            _strip_step_numbering(s)
+            for s in steps
+            if isinstance(s, str) and _strip_step_numbering(s)
+        ]
+        if not cleaned_steps:
             return False, "Plan rejected: steps must be a non-empty list.", None
 
         conflicts = _find_protected_in_plan(
@@ -353,6 +377,7 @@ class Agent:
             )
 
         plan = dict(args)
+        plan["steps"] = cleaned_steps
         return (
             True,
             "Plan accepted. Editing tools are now available. "
